@@ -20,7 +20,10 @@ use transforms, only: tr_time_s, tr_time_e, Afftw, transform, tTransInfo_G, pi
 use masks, only: getmask, getz2mask
 use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, &
   sLengthOfElmZ2_G, seedend, kx_G, ky_G, kz2_loc_G, sBeta_G, sfilt, fieldMesh, iPeriodic, &
-  sperwaves_G, sElZ2_G, ffact, sStep, ioutInfo_G, qFilter
+  sperwaves_G, sElZ2_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, &
+  qSmoothFilter, qDiffLocal, sFiltDamp
+use LocalDiff, only: applySmoothSlice, LocalDiffraction
+use puffin_fftwInfo, only: fftw_alloc_complex, fftw_free
 use IO, only: tErrorLog_G, log_error
 use parafield, only: redist2fftwlt, redistbackfft
 use GlobalTypes, only: tSimulationContext
@@ -28,12 +31,20 @@ use averaging, only: getAvgCarrierKz2
 use ParallelSetUp, only: Get_time
 use mpi, only: MPI_ALLREDUCE, MPI_COMM_WORLD, MPI_DOUBLE_PRECISION, MPI_MAX
 
-use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX
+use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX, C_PTR, C_SIZE_T, c_f_pointer
 
 implicit none (type, external)
 private
 
 public :: diffractim, IP, tProcInfo_G, WP
+
+! Second FFTW-layout array for the fused absorber (qAbsorbFused): holds the
+! boundary-layer part of the field, mask * A, while Afftw holds A. Allocated
+! on first use with the same size and alignment as Afftw, so the global plans
+! can run on it too.
+
+type(C_PTR) :: bdata
+complex(C_DOUBLE_COMPLEX), pointer :: Bfftw(:,:,:) => null()
 
 
 
@@ -129,7 +140,7 @@ end subroutine diffractIM
 !> @param[in] h Diffraction step size \f$ \Delta \bar{z} \f$
 !> @param[out] qOK Error flag.
 
-subroutine multiplyexp(h, kz2Carrier, qOK)
+subroutine multiplyexp(h, kz2Carrier, rate, qOK)
 
   implicit none (type, external)
 
@@ -144,6 +155,10 @@ subroutine multiplyexp(h, kz2Carrier, qOK)
 ! the carrier did on a resolved mesh.
 
   real(kind=wp), intent(in) :: kz2Carrier
+
+! Damping rate per unit zbar of the smooth filter's low band (qSmoothFilter).
+
+  real(kind=wp), intent(in) :: rate
 
   logical, intent(out) :: qOK
 
@@ -182,6 +197,17 @@ subroutine multiplyexp(h, kz2Carrier, qOK)
   cutoff=2.0_WP*pi*sfilt/(real(nz2_G, kind = wp) * delz2)
   if ((fieldMesh == iPeriodic) .and. (sperwaves_G <= 1.1_wp) ) cutoff = 0.0_wp
   loc_nz2 = tTransInfo_G%loc_nz2
+
+!      Smooth filter: one transfer function per mode, shared with LocalDiff.
+
+  if (qSmoothFilter) then
+    do z2_inc=0,loc_nz2-1_IP
+      call applySmoothSlice(Afftw(:,:,z2_inc+1), h, kz2_loc_G(z2_inc) + kz2Carrier, &
+                            kz2_loc_G(z2_inc), pi / delz2, cutoff, qFilter, rate)
+    end do
+    qOK = .true.
+    return
+  end if
 
 !      Main loop, multiply FT field by exp factor
 
@@ -285,8 +311,9 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
   logical, intent(out)  ::  qOK
 
   integer(kind=ip) :: ntrh, ix, iy, iz
-  real(kind=wp) :: kz2Carrier
-  logical :: qOKL
+  real(kind=wp) :: kz2Carrier, kRef, rate
+  logical :: qOKL, qLocal, qAbsRS
+  logical, save :: qToldGlobal = .false.
 
 !                      Begin
 
@@ -342,6 +369,66 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
     print*," assigning data took... ", tr_time_e-tr_time_s
   end if
 
+!     Smooth filter's low-band damping: sFiltDamp e-folds per undulator
+!     period, which is 4 pi rho in zbar.
+
+  rate = sFiltDamp / (4.0_wp * pi * ctx%frame%rho)
+
+!     PROTOTYPE: z2-local diffraction. No global transforms; the boundary
+!     absorber has to be the local real-space one.
+!
+!     On a single rank (the serial build, or mpirun -n 1) the split has no
+!     transpose to remove, and its halo only adds work and cuts the kernel's
+!     tail, so fall back to the global transform. qDiffLocal still selects
+!     the real-space absorber, so the physics matches the split's.
+
+  qLocal = qDiffLocal .and. (tProcInfo_G%size > 1)
+  qAbsRS = qAbsorbRealSpace .or. qDiffLocal
+
+  if (qDiffLocal .and. (.not. qLocal) .and. (.not. qToldGlobal)) then
+    if (tProcInfo_G%qroot) print "(a)", &
+      " qDiffLocal: one rank, so using global diffraction with the real-space absorber"
+    qToldGlobal = .true.
+  end if
+
+  if (qLocal) then
+
+    call LocalDiffraction(h, kz2Carrier, rate, qSmoothFilter, qFilter, .true.)
+
+    call Get_time(tr_time_e)
+    if ((tProcInfo_G%qroot) .and. (ioutInfo_G > 2)) then
+      print*," local diffraction took... ", tr_time_e-tr_time_s
+    end if
+
+    kRef = abs(kz2Carrier)
+    if (kRef == 0.0_wp) kRef = 1.0_wp / (2.0_wp * ctx%frame%rho)
+    call AbsorbRealSpace(Afftw, h, kRef)
+
+    call Get_time(tr_time_e)
+    if ((tProcInfo_G%qroot) .and. (ioutInfo_G > 2)) then
+      print*," absorption step took... ", tr_time_e-tr_time_s
+    end if
+
+    goto 1500
+
+  end if
+
+!     Fused spectral absorber: absorption and diffraction in one trip to
+!     k-space, 3 global FFTs instead of 4.
+
+  if (qAbsorbFused .and. (.not. qAbsRS)) then
+
+    call FusedDiffractAbsorb(h, kz2Carrier, rate, qOKL)
+
+    call Get_time(tr_time_e)
+    if ((tProcInfo_G%qroot) .and. (ioutInfo_G > 2)) then
+      print*," fused diffraction and absorption took... ", tr_time_e-tr_time_s
+    end if
+
+    goto 1500
+
+  end if
+
   call Transform(tTransInfo_G%fplan, &
        Afftw, &
        qOKL)
@@ -355,7 +442,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 
 !    Multiply field by the exp factor to obtain A(kx,ky,kz2,zbar+h)
 
-  call MultiplyExp(h, kz2Carrier, qOKL)
+  call MultiplyExp(h, kz2Carrier, rate, qOKL)
 
 
   call Get_time(tr_time_e)
@@ -385,7 +472,13 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 
 !      Now solve for the absorbing boundary layer
 
-  call AbsorptionStep(Afftw, sAr, sAi, h, kz2Carrier, ffact)
+  if (qAbsRS) then
+    kRef = abs(kz2Carrier)
+    if (kRef == 0.0_wp) kRef = 1.0_wp / (2.0_wp * ctx%frame%rho)
+    call AbsorbRealSpace(Afftw, h, kRef)
+  else
+    call AbsorptionStep(Afftw, sAr, sAi, h, kz2Carrier, ffact)
+  end if
 
   call Get_time(tr_time_e)
 
@@ -396,6 +489,8 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 
 !      assign data back to real and imag parts for integration
 !                        through undulator
+
+1500 continue
 
   do iz = 1, tTransInfo_G%loc_nz2
     do iy = 1, NY_G
@@ -419,6 +514,109 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 2000 CONTINUE
 
 END SUBROUTINE DiffractionStep
+
+!***********************************************************
+
+
+!> PROTOTYPE (qAbsorbFused): diffraction and the spectral boundary absorber
+!> in one trip to k-space, with 3 global FFTs instead of 4.
+!>
+!> AbsorptionStep, after diffraction A1 = F^-1 H F A, forms
+!>   A' = (1 - m) A1 + F^-1 D F (m A1) = A1 + F^-1 (D - 1) F (m A1),
+!> where m is the boundary mask and D = exp(-h sBeta (|kx|+|ky|)/sqrt|2 kz2|).
+!> Here the mask is taken from the field before diffraction instead:
+!>   A' = F^-1 H [ F A + (D - 1) F (m A) ],
+!> i.e. absorb, then diffract, within the step. Same absorber physics up to
+!> that operator ordering; not bit-exact with the default.
+!> On entry Afftw holds A in real space; on exit, A' in real space.
+
+subroutine FusedDiffractAbsorb(h, kz2Carrier, rate, qOK)
+
+  implicit none (type, external)
+
+  real(kind=wp), intent(in) :: h, kz2Carrier, rate
+  logical, intent(out) :: qOK
+
+  real(kind=wp), allocatable :: mask(:), mask_z2(:)
+  integer(kind=ip), allocatable :: ux(:), uy(:)
+  real(kind=wp), allocatable :: kxu(:), kyu(:), fac(:,:)
+  integer(kind=ip) :: loc_nz2, ix, iy, iz2, ia, ib
+  real(kind=wp) :: kz2p, mxy
+  logical :: qOKL
+
+  qOK = .false.
+  loc_nz2 = tTransInfo_G%loc_nz2
+
+!     Second buffer, same size, shape and alignment as Afftw
+
+  if (associated(Bfftw)) then
+    if (any(shape(Bfftw) /= shape(Afftw))) then
+      call fftw_free(bdata)
+      nullify(Bfftw)
+    end if
+  end if
+  if (.not. associated(Bfftw)) then
+    bdata = fftw_alloc_complex(int(tTransInfo_G%total_local_size, kind=C_SIZE_T))
+    call c_f_pointer(bdata, Bfftw, shape(Afftw))
+  end if
+
+!     Boundary layer, m A, with the composite mask AbsorptionStep uses
+
+  allocate(mask(NX_G*NY_G), mask_z2(loc_nz2))
+  call getMask(NX_G, NY_G, sLengthOfElmX_G, sLengthOfElmY_G, NBX_G, NBY_G, mask)
+
+  if (loc_nz2 > 0) then
+    mask_z2 = getZ2Mask(sLengthOfElmZ2_G, nZ2_G, loc_nz2, nBZ2_G, &
+                        tTransInfo_G%loc_z2_start)
+    if (fieldMesh == iPeriodic) mask_z2 = 0.0_wp
+    do iz2 = 1_ip, loc_nz2
+      do iy = 1_ip, NY_G
+        do ix = 1_ip, NX_G
+          mxy = mask(ix + (iy-1)*NX_G)
+          Bfftw(ix, iy, iz2) = (mxy + mask_z2(iz2) * (1.0_wp - mxy)) * Afftw(ix, iy, iz2)
+        end do
+      end do
+    end do
+  end if
+
+  call Transform(tTransInfo_G%fplan, Afftw, qOKL)
+  call Transform(tTransInfo_G%fplan, Bfftw, qOKL)
+
+!     F A + (D - 1) F (m A), with exp() once per distinct |kx|, |ky| pair
+
+  allocate(ux(0:NX_G-1_IP), uy(0:NY_G-1_IP), kxu(NX_G), kyu(NY_G))
+  call distinctValues(abs(kx_G(0:NX_G-1_IP)), ux, kxu)
+  call distinctValues(abs(ky_G(0:NY_G-1_IP)), uy, kyu)
+  allocate(fac(maxval(ux), maxval(uy)))
+
+  do iz2 = 0_ip, loc_nz2 - 1_ip
+    kz2p = kz2_loc_G(iz2) + kz2Carrier
+    if (kz2p /= 0.0_wp) then
+      do ib = 1, size(fac, 2)
+        do ia = 1, size(fac, 1)
+          fac(ia, ib) = exp(-h * sBeta_G * (kxu(ia) + kyu(ib)) / sqrt(abs(2.0_wp * kz2p))) - 1.0_wp
+        end do
+      end do
+      do iy = 0_ip, NY_G - 1_ip
+        do ix = 0_ip, NX_G - 1_ip
+          Afftw(ix+1, iy+1, iz2+1) = Afftw(ix+1, iy+1, iz2+1) + &
+                                     fac(ux(ix), uy(iy)) * Bfftw(ix+1, iy+1, iz2+1)
+        end do
+      end do
+    end if
+  end do
+
+  deallocate(ux, uy, kxu, kyu, fac, mask, mask_z2)
+
+!     Diffract, then back to real space
+
+  call MultiplyExp(h, kz2Carrier, rate, qOKL)
+  call Transform(tTransInfo_G%bplan, Afftw, qOKL)
+  Afftw = Afftw / ffact
+
+  qOK = .true.
+
+end subroutine FusedDiffractAbsorb
 
 !***********************************************************
 
@@ -640,6 +838,67 @@ SUBROUTINE AbsorptionStep(sAl,sAnbr,sAnbi,h,kz2Carrier,ffact)
   deallocate(mask, mask_z2)
 
 END SUBROUTINE AbsorptionStep
+
+
+
+!> @brief
+!> Real-space alternative to AbsorptionStep, selected by qAbsorbRealSpace.
+!> Damps the field in the same boundary layer, with the same composite x/y/z2
+!> mask, by the local factor exp(-h * sBeta * kbar / sqrt(2 kRef) * mask),
+!> where kbar = <|kx|> + <|ky|> over the mesh's transverse modes and kRef the
+!> resonant (band carrier) z2 wavenumber. That is AbsorptionStep's spectral
+!> rate averaged over k_perp at resonance, so the layer absorbs about as
+!> strongly, but without the frequency and angle dependence - and without
+!> the second forward/back 3D FFT pair, which is half the diffraction cost.
+!> @param[inout] sAl Complex field \f$ A_\bot \f$, in real space
+!> @param[in] h Diffraction step size \f$ \Delta \bar{z} \f$
+!> @param[in] kRef Resonant z2 wavenumber the absorption rate is set at
+
+SUBROUTINE AbsorbRealSpace(sAl, h, kRef)
+
+  complex(C_DOUBLE_COMPLEX), pointer, intent(inout) :: sAl(:,:,:)
+  REAL(KIND=WP), INTENT(IN) :: h, kRef
+
+  REAL(KIND=WP), allocatable :: mask(:), mask_z2(:), dampxy(:,:)
+  REAL(KIND=WP) :: rate, kbar
+  INTEGER(KIND=IP) :: loc_nz2, ix, iy, iz2
+
+  loc_nz2 = tTransInfo_G%loc_nz2
+  if (loc_nz2 <= 0) return
+
+  kbar = sum(abs(kx_G)) / real(NX_G, kind=wp) + &
+         sum(abs(ky_G)) / real(NY_G, kind=wp)
+  rate = h * sBeta_G * kbar / sqrt(2.0_WP * kRef)
+
+  allocate(mask(NX_G*NY_G), mask_z2(loc_nz2), dampxy(NX_G, NY_G))
+
+  CALL getMask(NX_G, NY_G, sLengthOfElmX_G, sLengthOfElmY_G, &
+               NBX_G, NBY_G, mask)
+  mask_z2 = getZ2Mask(sLengthOfElmZ2_G, nZ2_G, loc_nz2, &
+                      nBZ2_G, tTransInfo_G%loc_z2_start)
+  if (fieldMesh == iPeriodic) mask_z2 = 0.0_wp
+
+! Slices outside the z2 boundary share one transverse damping profile
+
+  dampxy = reshape(exp(-rate * mask), [NX_G, NY_G])
+
+  do iz2 = 1_IP, loc_nz2
+    if (mask_z2(iz2) == 0.0_WP) then
+      sAl(:, :, iz2) = dampxy * sAl(:, :, iz2)
+    else
+      do iy = 1_IP, NY_G
+        do ix = 1_IP, NX_G
+          sAl(ix, iy, iz2) = exp(-rate * (mask(ix+((iy-1)*NX_G)) + &
+                 mask_z2(iz2) * (1.0_WP - mask(ix+((iy-1)*NX_G))))) * &
+                 sAl(ix, iy, iz2)
+        end do
+      end do
+    end if
+  end do
+
+  deallocate(mask, mask_z2, dampxy)
+
+END SUBROUTINE AbsorbRealSpace
 
 
 ! PUT IN ANOTHER FILE

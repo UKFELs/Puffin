@@ -34,6 +34,7 @@ public :: ata_G, c, chic_disp, chic_slip, chic_zbar, cmd_call_G, dadz_w, delmz, 
            numOfDrifts, numOfModulations, numOfQuads, numOfUnds, NX_G, NY_G, NZ2_G, outnodex_G, &
            outnodey_G, pi, procelectrons_G, q_e, qDiffraction_G, qDump_G, qDumpEnd_G, &
            qElectronFieldCoupling_G, qElectronsEvolve_G, qEquiXY_G, qFieldEvolve_G, qFilter, &
+           qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, sFiltDamp, iDiffHalo, &
            qFixCharge_G, qFMesh_G, qFocussing_G, qhdf5_G, qInitWrLat_G, qMatchS_G, qMod_G, &
            qAveraged_G, qOneD_G, qResume, qResume_G, qRndEj_G, qRndFj_G, qscaled_G, qsdds_G, &
            qSeparateStepFiles_G, &
@@ -392,6 +393,28 @@ logical   ::  qFocussing_G       ! Provide Focusing for electron beam?
 logical   ::  qFilter            ! High pass filter for radiation field
                                  ! during diffraction? If not, the frequencies
                                  ! below the cutoff are simply not diffracted.
+
+logical   ::  qAbsorbRealSpace   ! Absorb at the mesh boundary with a local
+                                 ! real-space damping instead of the spectral
+                                 ! AbsorptionStep (which costs a second FFT pair)
+
+logical   ::  qAbsorbFused       ! Spectral boundary absorber done in the same
+                                 ! trip to k-space as diffraction: 3 global FFTs
+                                 ! per step instead of 4. Absorbs, then diffracts.
+
+logical   ::  qSmoothFilter      ! Replace the hard high-pass cut with a smooth
+                                 ! roll-off. Below it the field is not diffracted;
+                                 ! with qFilter it is also damped at a rate of
+                                 ! sFiltDamp e-folds per undulator period, so the
+                                 ! removal does not depend on the step size.
+
+real(kind=wp) :: sFiltDamp       ! e-folds per period for the smooth filter
+
+logical   ::  qDiffLocal         ! Diffract each rank's z2 slab with its own local
+                                 ! FFT plus a halo of iDiffHalo nodes each side,
+                                 ! instead of the global FFTW-MPI transform
+
+integer(kind=ip) :: iDiffHalo    ! halo width for qDiffLocal, in z2 nodes
 
 
 logical   ::  qAveraged_G        ! Period-averaged (SVEA) mode? The field
