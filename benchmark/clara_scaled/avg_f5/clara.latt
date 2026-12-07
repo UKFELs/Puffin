@@ -1,0 +1,39 @@
+!Module file for Puffin
+!CLARA lattice v3
+!This is for using undulator ends to give
+!25 'active' undulator periods.
+!The drift is calculated to give a strict 1.25m
+!distance between quads
+!A small (currently dispersionless) phase shifter is used to knock the beam
+!back to the correct phase after the drift.
+
+QU -2.09 2.09
+
+UN  'planepole'  29  1.0  0.0  2  1.0  1.0  0.0  0.0
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+CH  0.0  0.966  0.0 
+QU 1.046 -1.046
+
+UN  'planepole'  29  1.0  0.0  2  1.0  1.0  0.0  0.0
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+DR 1.64545455
+CH  0.0  0.966  0.0 
+QU -1.046 1.046
+

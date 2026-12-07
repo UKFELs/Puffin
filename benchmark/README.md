@@ -42,6 +42,11 @@ both trees into a scratch directory before running.
 `3d_lattice` uses `../test/inputs/3D/clara_full.in` unmodified — that deck was
 already long enough.
 
+For bigger runs, `clara_scaled/` has multi-wavelength CLARA decks, from
+minutes to the full deck, in both averaged and unaveraged modes, plus
+noise-free variants for correctness checks. They are not wired into the
+runner; see [clara_scaled/README.md](clara_scaled/README.md).
+
 ## Metrics
 
 Each repetition records two numbers:
