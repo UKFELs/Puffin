@@ -25,8 +25,8 @@ use Globals, only: nspinDX, nspinDY, iRedNodesX_G, iRedNodesY_G, fieldMesh, sper
   qRndEj_G, sSigEj_G, iInputType_G, iGenHom_G, iReadDist_G, iReadMASP_G, iReadH5_G, &
   iFieldSeedType_G, iSimpleSeed_G, iReadH5Field_G, TrLdMeth_G, sKBetaXSF_G, sKBetaYSF_G, &
   qUndEnds_G, qhdf5_G, sRedistLen_G, iRedistStp_G, tArrayA, tArrayZ, iWriteNthSteps, cmd_call_G, &
-  zBFile_G, zSFile_G, ioutInfo_G, qDiffraction_G, qFilter, qAbsorbRealSpace, qAbsorbFused, qResume, qWrite, qscaled_G, &
-  qSmoothFilter, qDiffLocal, sFiltDamp, iDiffHalo, &
+  zBFile_G, zSFile_G, ioutInfo_G, qDiffraction_G, qFilter, qResume, qWrite, qscaled_G, &
+  qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, sFiltDamp, iDiffHalo, &
   qInitWrLat_G, qDumpEnd_G, qAveraged_G, sLambdarPerCell_G, iAvgHarmonics_G, nAvgHarmMax_CG
 use MASPin, only: nMPs4MASP_G
 use cwrites, only: qWrArray_G, getwrarray

@@ -190,7 +190,9 @@ elemental complex(kind=wp) function diffTransfer(h, kp2, kz2p, kGrid, kNyq, cuto
     T = (1.0_wp, 0.0_wp)
     if (kz2p /= 0.0_wp) T = T + (exp(cmplx(0.0_wp, h * kp2 / (2.0_wp * kz2p), kind=wp)) &
                                  - 1.0_wp) * S * U
-    if (qFilt .and. cutoff > 0.0_wp) T = T * exp(-h * rate * exp(-0.5_wp * (kz2p / (0.35_wp * cutoff))**2))
+    if (qFilt .and. cutoff > 0.0_wp) then
+      T = T * exp(-h * rate * exp(-0.5_wp * (kz2p / (0.35_wp * cutoff))**2))
+    end if
   end if
 
 end function diffTransfer
@@ -212,7 +214,9 @@ subroutine applySmoothSlice(slab, h, kz2p, kGrid, kNyq, cutoff, qFilt, rate)
   SU = smoothWindow(abs(kz2p), cutoff) * &
        (1.0_wp - blend((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq)))
   D = 1.0_wp
-  if (qFilt .and. cutoff > 0.0_wp) D = exp(-h * rate * exp(-0.5_wp * (kz2p / (0.35_wp * cutoff))**2))
+  if (qFilt .and. cutoff > 0.0_wp) then
+    D = exp(-h * rate * exp(-0.5_wp * (kz2p / (0.35_wp * cutoff))**2))
+  end if
 
   if (SU > 1.0e-14_wp .and. kz2p /= 0.0_wp) then
     if (.not. qKCache) call initKCache()
@@ -403,8 +407,8 @@ subroutine initLocal(qMeasure)
   end if
 
   if (tProcInfo_G%qroot) then
-    print '(a,i0,a,i0,a,i0,a)', ' Local z2 diffraction: halo ', wL, ' nodes, slab ', nLoc, &
-          ' -> FFT length ', nExt, ' on rank 0'
+    print "(a,i0,a,i0,a,i0,a)", " Local z2 diffraction: halo ", wL, " nodes, slab ", nLoc, &
+          " -> FFT length ", nExt, " on rank 0"
   end if
 
   qInit = .true.

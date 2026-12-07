@@ -20,8 +20,8 @@ use transforms, only: tr_time_s, tr_time_e, Afftw, transform, tTransInfo_G, pi
 use masks, only: getmask, getz2mask
 use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, &
   sLengthOfElmZ2_G, seedend, kx_G, ky_G, kz2_loc_G, sBeta_G, sfilt, fieldMesh, iPeriodic, &
-  sperwaves_G, sElZ2_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, &
-  qDiffLocal, sFiltDamp
+  sperwaves_G, sElZ2_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, &
+  qSmoothFilter, qDiffLocal, sFiltDamp
 use LocalDiff, only: applySmoothSlice, LocalDiffraction
 use puffin_fftwInfo, only: fftw_alloc_complex, fftw_free
 use IO, only: tErrorLog_G, log_error
