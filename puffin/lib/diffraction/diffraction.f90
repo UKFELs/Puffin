@@ -312,7 +312,8 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 
   integer(kind=ip) :: ntrh, ix, iy, iz
   real(kind=wp) :: kz2Carrier, kRef, rate
-  logical :: qOKL
+  logical :: qOKL, qLocal, qAbsRS
+  logical, save :: qToldGlobal = .false.
 
 !                      Begin
 
@@ -375,8 +376,22 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 
 !     PROTOTYPE: z2-local diffraction. No global transforms; the boundary
 !     absorber has to be the local real-space one.
+!
+!     On a single rank (the serial build, or mpirun -n 1) the split has no
+!     transpose to remove, and its halo only adds work and cuts the kernel's
+!     tail, so fall back to the global transform. qDiffLocal still selects
+!     the real-space absorber, so the physics matches the split's.
 
-  if (qDiffLocal) then
+  qLocal = qDiffLocal .and. (tProcInfo_G%size > 1)
+  qAbsRS = qAbsorbRealSpace .or. qDiffLocal
+
+  if (qDiffLocal .and. (.not. qLocal) .and. (.not. qToldGlobal)) then
+    if (tProcInfo_G%qroot) print "(a)", &
+      " qDiffLocal: one rank, so using global diffraction with the real-space absorber"
+    qToldGlobal = .true.
+  end if
+
+  if (qLocal) then
 
     call LocalDiffraction(h, kz2Carrier, rate, qSmoothFilter, qFilter, .true.)
 
@@ -401,7 +416,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 !     Fused spectral absorber: absorption and diffraction in one trip to
 !     k-space, 3 global FFTs instead of 4.
 
-  if (qAbsorbFused .and. (.not. qAbsorbRealSpace)) then
+  if (qAbsorbFused .and. (.not. qAbsRS)) then
 
     call FusedDiffractAbsorb(h, kz2Carrier, rate, qOKL)
 
@@ -457,7 +472,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 
 !      Now solve for the absorbing boundary layer
 
-  if (qAbsorbRealSpace) then
+  if (qAbsRS) then
     kRef = abs(kz2Carrier)
     if (kRef == 0.0_wp) kRef = 1.0_wp / (2.0_wp * ctx%frame%rho)
     call AbsorbRealSpace(Afftw, h, kRef)
