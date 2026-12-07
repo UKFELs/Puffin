@@ -25,7 +25,8 @@ use Globals, only: nspinDX, nspinDY, iRedNodesX_G, iRedNodesY_G, fieldMesh, sper
   qRndEj_G, sSigEj_G, iInputType_G, iGenHom_G, iReadDist_G, iReadMASP_G, iReadH5_G, &
   iFieldSeedType_G, iSimpleSeed_G, iReadH5Field_G, TrLdMeth_G, sKBetaXSF_G, sKBetaYSF_G, &
   qUndEnds_G, qhdf5_G, sRedistLen_G, iRedistStp_G, tArrayA, tArrayZ, iWriteNthSteps, cmd_call_G, &
-  zBFile_G, zSFile_G, ioutInfo_G, qDiffraction_G, qFilter, qResume, qWrite, qscaled_G, &
+  zBFile_G, zSFile_G, ioutInfo_G, qDiffraction_G, qFilter, qAbsorbRealSpace, qAbsorbFused, qResume, qWrite, qscaled_G, &
+  qSmoothFilter, qDiffLocal, sFiltDamp, iDiffHalo, &
   qInitWrLat_G, qDumpEnd_G, qAveraged_G, sLambdarPerCell_G, iAvgHarmonics_G, nAvgHarmMax_CG
 use MASPin, only: nMPs4MASP_G
 use cwrites, only: qWrArray_G, getwrarray
@@ -295,7 +296,8 @@ subroutine read_in(zfilename, &
 
 namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
                  qElectronFieldCoupling, qFocussing, &
-                 qDiffraction, qFilter, qUndEnds, &
+                 qDiffraction, qFilter, qAbsorbRealSpace, qAbsorbFused, qUndEnds, &
+                 qSmoothFilter, qDiffLocal, sFiltDamp, iDiffHalo, &
                  q_noise, qDump, qResume, qSeparateFiles, &
                  qFormattedFiles, qWriteZ, qWriteA, &
                  qWritePperp, qWriteP2, qWriteZ2, &
@@ -335,6 +337,12 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
   qFocussing = .false.
   qDiffraction = .true.
   qFilter = .true.
+  qAbsorbRealSpace = .false.
+  qAbsorbFused = .false.
+  qSmoothFilter = .false.
+  qDiffLocal = .false.
+  sFiltDamp = 5.0_wp
+  iDiffHalo = 128_ip
   qAveraged = .false.
   lambdarPerCell = 1.0_wp
   avgHarmonics = 0_ip

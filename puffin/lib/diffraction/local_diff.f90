@@ -1,0 +1,477 @@
+! ###############################################
+! Copyright 2026, University of Strathclyde
+! Authors: Lawrence T. Campbell
+! License: BSD-3-Clause
+! ###############################################
+
+!> @brief
+!> PROTOTYPE: z2-local diffraction by overlap-save, plus the smooth damped
+!> high-pass filter it needs.
+!>
+!> The global diffraction step transforms the whole field mesh with FFTW-MPI,
+!> which couples every z2 node to every other and costs all-to-all transposes.
+!> Here each rank instead transforms only its own z2 slab, extended by a halo
+!> of iDiffHalo nodes taken from its neighbours on each side, applies the same
+!> transfer function on that shorter z2 grid, and keeps the interior. That is
+!> exact if the diffraction kernel in z2 is shorter than the halo, which it is
+!> only for a smooth filter (qSmoothFilter): the hard cut has a kernel that
+!> falls off as 1/distance. Halo values wrap round the mesh ends, as the
+!> global FFT does.
+!>
+!> diffTransfer is shared with the global path, so the global and local runs
+!> can be compared like for like.
+
+module LocalDiff
+
+use puffin_kinds, only: WP, IP
+use puffin_mpiInfo, only: tProcInfo_G
+use transforms, only: Afftw, tTransInfo_G, pi
+use puffin_fftw3, only: fftw_alloc_complex, fftw_plan_dft_3d, fftw_execute_dft, &
+  FFTW_FORWARD, FFTW_BACKWARD, FFTW_MEASURE, FFTW_ESTIMATE
+use Globals, only: NX_G, NY_G, NZ2_G, sLengthOfElmZ2_G, kx_G, ky_G, fieldMesh, iPeriodic, &
+  sfilt, sperwaves_G, iDiffHalo
+use mpi, only: MPI_ALLGATHER, MPI_INTEGER, MPI_ISSEND, MPI_RECV, MPI_WAITALL, &
+  MPI_DOUBLE_PRECISION, MPI_STATUS_SIZE
+
+use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX, C_PTR, C_SIZE_T, C_INT, c_f_pointer
+
+implicit none (type, external)
+private
+
+public :: diffTransfer, filterCutoff, LocalDiffraction, applySmoothSlice
+
+
+!> One contiguous run of z2 slices that one rank sends to another to fill
+!> part of the receiver's halo. e0 is its first position in the receiver's
+!> extended block, g0 the global z2 index of that slice (both 0-based).
+
+type tRun
+  integer(kind=ip) :: e0 = 0, g0 = 0, n = 0
+  integer :: owner = 0, dest = 0
+end type tRun
+
+type tBuf
+  complex(C_DOUBLE_COMPLEX), allocatable :: a(:,:,:)
+end type tBuf
+
+logical, save :: qInit = .false.
+integer(kind=ip), save :: nLoc, myStart, nExt, wL, nGlob
+type(C_PTR), save :: cbuf, fplanL, bplanL
+complex(C_DOUBLE_COMPLEX), pointer, save :: Aext(:,:,:)
+real(kind=wp), allocatable, save :: kz2Ext(:), kperp2(:,:)
+type(tRun), allocatable, save :: sends(:), recvs(:), selfs(:)
+
+! Halo send buffers and their requests, one per send run, kept between calls
+! (MPI_ISSEND needs a buffer that outlives the call, and the sizes never change).
+
+type(tBuf), allocatable, save :: sbuf(:)
+integer, allocatable, save :: sreq(:), sstats(:,:)
+
+! The smooth filter's diffraction factor depends on x and y only through
+! kx**2 + ky**2, so, as in multiplyexp, exp() is evaluated once per pair of
+! distinct kx**2, ky**2 values in each slice. ux, uy map each mode to its
+! distinct value (exact equality, so the operands are the same as per mode).
+
+logical, save :: qKCache = .false.
+integer(kind=ip), allocatable, save :: ux(:), uy(:)
+real(kind=wp), allocatable, save :: kx2u(:), ky2u(:)
+complex(kind=wp), allocatable, save :: kfac(:,:)
+
+contains
+
+
+!> Smallest length >= n with no prime factor above 7, so FFTW stays fast.
+!> The extra nodes go on the right-hand halo.
+
+pure integer(kind=ip) function niceLength(n)
+
+  integer(kind=ip), intent(in) :: n
+  integer(kind=ip) :: m, r
+
+  niceLength = n
+  do
+    r = niceLength
+    do m = 2, 7
+      if (m == 4 .or. m == 6) cycle
+      do while (mod(r, m) == 0)
+        r = r / m
+      end do
+    end do
+    if (r == 1) return
+    niceLength = niceLength + 1
+  end do
+
+end function niceLength
+
+
+!> High-pass cutoff in physical kz2, as multiplyexp sets it: sFiltFrac * k_r.
+!> Off for a single-slice periodic mesh.
+
+real(kind=wp) function filterCutoff()
+
+  filterCutoff = 2.0_WP*pi*sfilt/(real(nz2_G, kind = wp) * sLengthOfElmZ2_G)
+  if ((fieldMesh == iPeriodic) .and. (sperwaves_G <= 1.1_wp) ) filterCutoff = 0.0_wp
+
+end function filterCutoff
+
+
+!> C-infinity 0 -> 1 blend of t over [0, 1].
+
+elemental real(kind=wp) function blend(t)
+
+  real(kind=wp), intent(in) :: t
+  real(kind=wp) :: u, a, b
+
+  u = min(max(t, 0.0_wp), 1.0_wp)
+  a = 0.0_wp; b = 0.0_wp
+  if (u > 0.0_wp) a = exp(-1.0_wp / u)
+  if (u < 1.0_wp) b = exp(-1.0_wp / (1.0_wp - u))
+  blend = a / (a + b)
+
+end function blend
+
+
+!> Diffraction window in |kz2|: an erf step centred on the cutoff, width
+!> cutoff/3. Its z2 kernel decays like a Gaussian, so a short halo holds it.
+!> (A compact-support C-infinity step was tried first; its kernel decays only
+!> like exp(-sqrt(distance)), and that set the halo error.)
+
+elemental real(kind=wp) function smoothWindow(k, cutoff)
+
+  real(kind=wp), intent(in) :: k, cutoff
+
+  if (cutoff <= 0.0_wp) then
+    smoothWindow = merge(1.0_wp, 0.0_wp, k > 0.0_wp)
+    return
+  end if
+  smoothWindow = 0.5_wp * (1.0_wp + erf((k - cutoff) / (cutoff / 3.0_wp)))
+
+end function smoothWindow
+
+
+!> Diffraction transfer function for one Fourier mode over a step h.
+!> kz2p is the mode's physical z2 wavenumber, kGrid its stored one (they
+!> differ only in averaged mode) and kNyq the z2 Nyquist wavenumber.
+!>
+!> Hard filter (qSmooth false): exactly multiplyexp's rule - diffract above
+!> the cutoff, and below it zero the mode (qFilt) or leave it alone.
+!>
+!> Smooth filter:
+!>   T = [1 + (exp(i phi) - 1) S U] * exp(-h rate G)
+!> - S, the erf window, fades diffraction in across the cutoff.
+!> - U fades it out again from 0.8 to 1.0 of the z2 Nyquist wavenumber. phi
+!>   is odd in kz2, so without U the transfer function jumps across +-Nyquist
+!>   and its z2 kernel falls off only as 1/distance. Nothing physical lives
+!>   there (2 nodes per wavelength).
+!> - With qFilt the low band is damped at `rate` per unit zbar, shaped by the
+!>   Gaussian G = exp(-k^2 / (2 (0.35 cutoff)^2)), so that n steps of h/n remove
+!>   exactly what one step of h does and the damping kernel is short too.
+
+elemental complex(kind=wp) function diffTransfer(h, kp2, kz2p, kGrid, kNyq, cutoff, qSmooth, &
+                                                 qFilt, rate) result(T)
+
+  real(kind=wp), intent(in) :: h, kp2, kz2p, kGrid, kNyq, cutoff, rate
+  logical, intent(in) :: qSmooth, qFilt
+  real(kind=wp) :: S, U
+
+  if (.not. qSmooth) then
+    if ((kz2p > cutoff) .or. (kz2p < -cutoff)) then
+      if (kz2p /= 0.0_wp) then
+        T = exp(cmplx(0.0_wp, h * kp2 / (2.0_wp * kz2p), kind=wp))
+      else
+        T = (1.0_wp, 0.0_wp)
+      end if
+    else
+      T = merge((0.0_wp, 0.0_wp), (1.0_wp, 0.0_wp), qFilt)
+    end if
+  else
+    S = smoothWindow(abs(kz2p), cutoff)
+    U = 1.0_wp - blend((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq))
+    T = (1.0_wp, 0.0_wp)
+    if (kz2p /= 0.0_wp) T = T + (exp(cmplx(0.0_wp, h * kp2 / (2.0_wp * kz2p), kind=wp)) &
+                                 - 1.0_wp) * S * U
+    if (qFilt .and. cutoff > 0.0_wp) T = T * exp(-h * rate * exp(-0.5_wp * (kz2p / (0.35_wp * cutoff))**2))
+  end if
+
+end function diffTransfer
+
+
+!> Smooth-filter step for one z2 slice of the transformed field. Same result
+!> as diffTransfer with qSmooth, but the window, taper and damping depend only
+!> on kz2, so they are evaluated once per slice rather than per mode, and the
+!> complex exponential is skipped where the window is negligible.
+
+subroutine applySmoothSlice(slab, h, kz2p, kGrid, kNyq, cutoff, qFilt, rate)
+
+  complex(C_DOUBLE_COMPLEX), intent(inout) :: slab(:,:)
+  real(kind=wp), intent(in) :: h, kz2p, kGrid, kNyq, cutoff, rate
+  logical, intent(in) :: qFilt
+  real(kind=wp) :: SU, D
+  integer(kind=ip) :: ia, ib, ix, iy
+
+  SU = smoothWindow(abs(kz2p), cutoff) * &
+       (1.0_wp - blend((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq)))
+  D = 1.0_wp
+  if (qFilt .and. cutoff > 0.0_wp) D = exp(-h * rate * exp(-0.5_wp * (kz2p / (0.35_wp * cutoff))**2))
+
+  if (SU > 1.0e-14_wp .and. kz2p /= 0.0_wp) then
+    if (.not. qKCache) call initKCache()
+    do ib = 1, size(kfac, 2)
+      do ia = 1, size(kfac, 1)
+        kfac(ia, ib) = D * (1.0_wp + (exp(cmplx(0.0_wp, h * (kx2u(ia) + ky2u(ib)) / &
+                                                (2.0_wp * kz2p), kind=wp)) - 1.0_wp) * SU)
+      end do
+    end do
+    do iy = 1, NY_G
+      do ix = 1, NX_G
+        slab(ix, iy) = slab(ix, iy) * kfac(ux(ix), uy(iy))
+      end do
+    end do
+  else if (D /= 1.0_wp) then
+    slab = slab * D
+  end if
+
+end subroutine applySmoothSlice
+
+
+!> Distinct values of kx**2 and ky**2 and each mode's index into them.
+
+subroutine initKCache()
+
+  call distinctMap(kx_G(0:NX_G-1)**2, ux, kx2u)
+  call distinctMap(ky_G(0:NY_G-1)**2, uy, ky2u)
+  allocate(kfac(size(kx2u), size(ky2u)))
+  qKCache = .true.
+
+end subroutine initKCache
+
+
+!> u = the distinct values of v (exact equality), map(i) = index of v(i) in u.
+!> 1-based map, for an array v passed 1-based.
+
+subroutine distinctMap(v, map, u)
+
+  real(kind=wp), intent(in) :: v(:)
+  integer(kind=ip), allocatable, intent(out) :: map(:)
+  real(kind=wp), allocatable, intent(out) :: u(:)
+  real(kind=wp) :: tmp(size(v))
+  integer(kind=ip) :: i, j, n
+
+  allocate(map(size(v)))
+  n = 0
+  do i = 1, size(v)
+    map(i) = 0
+    do j = 1, n
+      if (tmp(j) == v(i)) then
+        map(i) = j
+        exit
+      end if
+    end do
+    if (map(i) == 0) then
+      n = n + 1
+      tmp(n) = v(i)
+      map(i) = n
+    end if
+  end do
+  u = tmp(1:n)
+
+end subroutine distinctMap
+
+
+!> Rank that owns global z2 slice g, or -1.
+
+pure integer function ownerOf(g, starts, counts)
+
+  integer(kind=ip), intent(in) :: g
+  integer, intent(in) :: starts(0:), counts(0:)
+  integer :: r
+
+  ownerOf = -1
+  do r = 0, size(starts) - 1
+    if (counts(r) > 0 .and. g >= starts(r) .and. g < starts(r) + counts(r)) then
+      ownerOf = r
+      return
+    end if
+  end do
+
+end function ownerOf
+
+
+!> Halo runs of receiver p: walk its halo positions, starting a new run
+!> wherever the owner changes or the global index jumps (the wrap).
+
+subroutine haloRuns(p, starts, counts, runs)
+
+  integer, intent(in) :: p, starts(0:), counts(0:)
+  type(tRun), allocatable, intent(out) :: runs(:)
+
+  type(tRun) :: tmp(4 * size(starts) + 8)
+  integer(kind=ip) :: e, g, ne, nr
+  integer :: o
+  logical :: halo, extend
+
+  allocate(runs(0))
+  if (counts(p) == 0) return
+  ne = niceLength(int(counts(p), ip) + 2_ip * wL)
+  nr = 0
+  do e = 0, ne - 1
+    halo = (e < wL) .or. (e >= wL + counts(p))
+    if (.not. halo) cycle
+    g = modulo(int(starts(p), ip) - wL + e, nGlob)
+    o = ownerOf(g, starts, counts)
+    extend = .false.
+    if (nr > 0) extend = (tmp(nr)%owner == o) .and. (tmp(nr)%e0 + tmp(nr)%n == e) &
+                         .and. (tmp(nr)%g0 + tmp(nr)%n == g)
+    if (extend) then
+      tmp(nr)%n = tmp(nr)%n + 1
+    else
+      nr = nr + 1
+      if (nr > size(tmp)) error stop "LocalDiff: too many halo runs"
+      tmp(nr) = tRun(e0=e, g0=g, n=1, owner=o, dest=p)
+    end if
+  end do
+  runs = tmp(1:nr)
+
+end subroutine haloRuns
+
+
+subroutine initLocal(qMeasure)
+
+  logical, intent(in) :: qMeasure
+
+  integer, allocatable :: starts(:), counts(:)
+  type(tRun), allocatable :: runs(:)
+  integer :: p, me, nproc, ierr, i, flag, mine(2)
+  integer(kind=ip) :: maxk, m
+  real(kind=wp) :: Lext
+
+  me = tProcInfo_G%rank
+  nproc = tProcInfo_G%size
+  nLoc = tTransInfo_G%loc_nz2
+  myStart = tTransInfo_G%loc_z2_start
+  wL = iDiffHalo
+  if (wL < 0) error stop "LocalDiff: iDiffHalo must be >= 0"
+  nGlob = NZ2_G
+  if (fieldMesh == iPeriodic) nGlob = NZ2_G - 1_ip
+
+  allocate(starts(0:nproc-1), counts(0:nproc-1))
+  mine = [int(myStart), int(nLoc)]
+  call MPI_ALLGATHER(mine(1), 1, MPI_INTEGER, starts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
+  call MPI_ALLGATHER(mine(2), 1, MPI_INTEGER, counts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
+
+  allocate(sends(0), recvs(0), selfs(0))
+  do p = 0, nproc - 1
+    call haloRuns(p, starts, counts, runs)
+    do i = 1, size(runs)
+      if (runs(i)%owner == me .and. p == me) then
+        selfs = [selfs, runs(i)]
+      else if (runs(i)%owner == me) then
+        sends = [sends, runs(i)]
+      else if (p == me) then
+        recvs = [recvs, runs(i)]
+      end if
+    end do
+  end do
+
+  allocate(sbuf(size(sends)), sreq(size(sends)), sstats(MPI_STATUS_SIZE, max(size(sends), 1)))
+  do i = 1, size(sends)
+    allocate(sbuf(i)%a(NX_G, NY_G, sends(i)%n))
+  end do
+
+  if (nLoc > 0) then
+    nExt = niceLength(nLoc + 2_ip * wL)
+    cbuf = fftw_alloc_complex(int(NX_G * NY_G * nExt, C_SIZE_T))
+    call c_f_pointer(cbuf, Aext, [NX_G, NY_G, nExt])
+    flag = merge(FFTW_MEASURE, FFTW_ESTIMATE, qMeasure)
+    fplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
+                              Aext, Aext, FFTW_FORWARD, flag)
+    bplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
+                              Aext, Aext, FFTW_BACKWARD, flag)
+    allocate(kz2Ext(0:nExt-1), kperp2(NX_G, NY_G))
+    Lext = real(nExt, kind=wp) * sLengthOfElmZ2_G
+    maxk = ceiling(real(nExt, kind=wp) / 2.0_wp)
+    do m = 0, nExt - 1
+      if (m >= maxk) then
+        kz2Ext(m) = 2.0_wp * pi * real(m - nExt, kind=wp) / Lext
+      else
+        kz2Ext(m) = 2.0_wp * pi * real(m, kind=wp) / Lext
+      end if
+    end do
+    do i = 1, NY_G
+      kperp2(:, i) = kx_G**2 + ky_G(i-1)**2   ! kx_G, ky_G are 0-based
+    end do
+  end if
+
+  if (tProcInfo_G%qroot) then
+    print '(a,i0,a,i0,a,i0,a)', ' Local z2 diffraction: halo ', wL, ' nodes, slab ', nLoc, &
+          ' -> FFT length ', nExt, ' on rank 0'
+  end if
+
+  qInit = .true.
+
+end subroutine initLocal
+
+
+!> Diffract the FFTW-layout slab Afftw in place over a step h.
+
+subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
+
+  real(kind=wp), intent(in) :: h, kz2Carrier, rate
+  logical, intent(in) :: qSmooth, qFilt, qMeasure
+
+  integer :: i, ierr, stat(MPI_STATUS_SIZE), cnt
+  integer(kind=ip) :: l0, iz
+  real(kind=wp) :: cutoff
+
+  if (.not. qInit) call initLocal(qMeasure)
+
+!     Post the halo slices this rank owns for its neighbours.
+
+  do i = 1, size(sends)
+    l0 = sends(i)%g0 - myStart
+    sbuf(i)%a(:, :, :) = Afftw(:, :, l0+1:l0+sends(i)%n)
+    cnt = 2 * int(size(sbuf(i)%a))
+    call MPI_ISSEND(sbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, sends(i)%dest, int(sends(i)%e0), &
+                    tProcInfo_G%comm, sreq(i), ierr)
+  end do
+
+  if (nLoc > 0) then
+    Aext(:, :, wL+1:wL+nLoc) = Afftw(:, :, 1:nLoc)
+    do i = 1, size(selfs)
+      l0 = selfs(i)%g0 - myStart
+      Aext(:, :, selfs(i)%e0+1:selfs(i)%e0+selfs(i)%n) = Afftw(:, :, l0+1:l0+selfs(i)%n)
+    end do
+!     Receive straight into the halo: a run of whole z2 slices of Aext is
+!     contiguous, and the receive is blocking.
+
+    do i = 1, size(recvs)
+      cnt = 2 * NX_G * NY_G * int(recvs(i)%n)
+      call MPI_RECV(Aext(:, :, recvs(i)%e0+1:recvs(i)%e0+recvs(i)%n), cnt, MPI_DOUBLE_PRECISION, &
+                    recvs(i)%owner, int(recvs(i)%e0), tProcInfo_G%comm, stat, ierr)
+    end do
+  end if
+
+  if (size(sends) > 0) call MPI_WAITALL(size(sends), sreq, sstats, ierr)
+
+  if (nLoc == 0) return
+
+  cutoff = filterCutoff()
+
+  call fftw_execute_dft(fplanL, Aext, Aext)
+  do iz = 0, nExt - 1
+    if (qSmooth) then
+      call applySmoothSlice(Aext(:, :, iz+1), h, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), &
+                            pi / sLengthOfElmZ2_G, cutoff, qFilt, rate)
+    else
+      Aext(:, :, iz+1) = Aext(:, :, iz+1) * &
+        diffTransfer(h, kperp2, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), pi / sLengthOfElmZ2_G, &
+                     cutoff, qSmooth, qFilt, rate)
+    end if
+  end do
+  call fftw_execute_dft(bplanL, Aext, Aext)
+
+  Afftw(:, :, 1:nLoc) = Aext(:, :, wL+1:wL+nLoc) / real(NX_G * NY_G * nExt, kind=wp)
+
+end subroutine LocalDiffraction
+
+end module LocalDiff
