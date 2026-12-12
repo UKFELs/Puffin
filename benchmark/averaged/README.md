@@ -99,9 +99,10 @@ rank and at 4.
 *Rounded bunch ends.* `sase_beam.in` keeps `qRndEj_G = .true.` with
 `sSigEj_G = 0.1`, which rounds the 50-long flat top over a 10%-to-90% rise of
 three resonant wavelengths. That is the point of it, not cosmetic: a sharp
-current edge radiates coherent spontaneous emission, and the period-averaged
-model discards CSE entirely, so with square ends the two solvers would not be
-comparable. At `sSigEj_G = 0.1` the edge is already smooth on the carrier
+current edge radiates coherent spontaneous emission over a broad band, and the
+averaged mode carries only the part near resonance, so with square ends the two
+solvers' total powers would not be comparable (see "Coherent spontaneous
+emission" below). At `sSigEj_G = 0.1` the edge is already smooth on the carrier
 scale - `k_r sigma ~ 10`, so CSE at the fundamental is suppressed by many
 orders of magnitude - and `--sigej` scans it to confirm nothing measured here
 depends on it.
@@ -248,9 +249,9 @@ averaged mode reproduces it to 0.5%. So the premise that "averaged mode
 discards CSE entirely" is too strong: what a single envelope cannot carry is
 the *out-of-band* part of the edge radiation, which at `sSigEj_G = 0.01` is 2%
 of the total. The in-band coherent start is the fundamental bunching, and the
-envelope equation has it. A square-ended bunch would still be a harder test
-than this, and has not been run; what is shown is that over the range where the
-unaveraged run's own CSE grows 31-fold, the two solvers track it together.
+envelope equation has it. Over the range where the unaveraged run's own CSE
+grows 31-fold, the two solvers track it together. Square ends, a harder test
+than this, are in "Coherent spontaneous emission" below.
 
 **One step per undulator period is converged**, as for the seeded deck: 1 and 2
 steps per period agree to 2e-4 in gain length and 7e-4 in saturation power.
@@ -287,13 +288,87 @@ recommendation, 4 is tolerable before saturation, 8 is not.
   the same size as the residuals here, and nothing here separates them.
 - **1D.** No diffraction, no focusing, no transverse structure, so none of the
   3D deck's concerns are retested.
-- **Square bunch ends are still untested**, as is a short bunch. The
-  `sSigEj_G` scan shows the residual does not track the edge length over 40x,
-  not that an edge sharp on the carrier scale would be carried.
+- **Square bunch ends are not tested here.** The `sSigEj_G` scan shows the
+  residual does not track the edge length over 40x, not that an edge sharp on
+  the carrier scale would be carried. That, and a short bunch, are tested for a
+  helical undulator in "Coherent spontaneous emission" below.
 - **The unaveraged reference is itself still drifting.** At n = 48 the gain
   length is still moving by 0.4% per mesh halving, so the residuals quoted
   against it are limits approached, not converged values - the same caveat the
   seeded study's planar remainder carries.
+
+## Coherent spontaneous emission: square bunch ends
+
+`run_compare_cse.py` runs both modes on the two examples in
+`inputs/simple/1D/OptCommV165pp65-70`, whose radiation starts from the CSE of a
+bunch with square ends:
+
+```sh
+python3 run_compare_cse.py                              # defaults: --plain 17:30 33:60 65:120 --avg 1:2 0.5:30 0.25:30
+python3 run_compare_cse.py --quiet                      # no shot noise, CSE alone
+python3 run_compare_cse.py --reuse --figures figures    # redraw the figures
+```
+
+Both are helical, cold and seedless at aw = 1, gamma_r = 100, 20 macroparticles
+per wavelength. fig1 is rho = 0.01, a bunch 2 cooperation lengths long and 8
+periods (zbar 1.0): the spontaneous emission of the two ends, with little gain.
+fig2 is rho = 0.005, 10 cooperation lengths and 240 periods (zbar 15.1): the
+same start amplified past saturation. Only the mesh, steps and write intervals
+are changed, and `iRandSeed` is fixed; one rank, and the initial macroparticles
+are checked to be identical in every run. Needs numpy and h5py, and matplotlib
+for the figures. Under three minutes in all.
+
+### What it showed (2026-12-11)
+
+Field energy, the integral of |A|^2 over z2, as a ratio to unaveraged 65 nodes
+per wavelength and 120 steps per period. The band is 0.5 to 1.5 of the resonant
+frequency, all that an envelope mesh of 1 λr/cell holds:
+
+| | fig1, zbar 1.0, band | fig1, total | fig2, zbar 6.3, band | fig2, zbar 15.1, band |
+| --- | --- | --- | --- | --- |
+| averaged 1 λr/cell, 2 steps | 0.943 | 0.471 | 0.954 | 0.978 |
+| averaged 0.5 λr/cell, 30 steps | 0.983 | 0.581 | 0.970 | 0.983 |
+| averaged 0.25 λr/cell, 30 steps | 0.993 | 0.825 | 0.977 | 0.986 |
+| unaveraged n = 17, 30 steps (the decks') | 0.977 | 0.983 | 0.909 | 0.980 |
+| unaveraged n = 33, 60 steps | 0.995 | 0.993 | 0.981 | 0.996 |
+
+**The resonant CSE is carried, square ends or not.** In fig1 the pulse from
+each end has the right height to 1%. In fig2 the averaged run follows the
+unaveraged one from the CSE to saturation, five orders of magnitude, with an
+envelope overlap of 0.998 or better from zbar 2.5 to 12 and the final spike 2%
+low. Through the gain it is nearer the converged answer than the decks' own
+unaveraged mesh.
+
+![fig2](figures/cse_fig2.png)
+
+**The low-frequency half is not.** A square end in a helical undulator radiates
+as much near zero frequency as at resonance, so fig1's averaged *total* is 47%
+of the unaveraged. That part is out of band at 1 λr/cell; finer envelope cells
+take some of it in, 83% of the total at 0.25. It is not amplified, so in fig2 it
+is 0.01% of the energy by the end. **An unseeded short-bunch case where the
+broadband emission itself is wanted needs the unaveraged solver.**
+
+![fig1](figures/cse_fig1.png)
+
+**The envelope mesh smears a sharp pulse end over about a cell.** The energy
+grows at the right rate per period but starts behind by a fixed amount, the
+equivalent of under half a period's emission at 1 λr/cell. So the in-band ratio
+is 0.56 after one period and 0.94 after eight. It falls away with the cell size.
+
+**After saturation the secondary pulses differ** (fig2, z2 of 16 to 17). The
+overlap drops to 0.994, and refining the envelope mesh does not bring it back,
+so it is probably the model rather than the mesh. The cause has not been traced.
+
+**Shot noise is not what decides any of this.** With `--quiet` the averaged
+ratios are 0.943 in fig1, and 0.953 and 0.995 in fig2 at zbar 6.3 and 15.1; only
+the last of these moves, from 0.978. The electrons' phase space at saturation is
+in `figures/cse_fig2_phasespace.png`.
+
+### What this does not show
+
+- **Helical only**, so no harmonics and no Bessel-function coupling. A planar
+  undulator with square ends has not been run.
+- **1D, cold beam, aw = 1**, and one noise realisation for each deck.
 
 ## Lattices: detuned modules and tapers
 
