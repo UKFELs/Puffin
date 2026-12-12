@@ -230,9 +230,9 @@ def figures(case, ref, deck_mesh, avg, fine, outdir):
     def pulse(ax, k, resolved=False):
         p, a = Field(ref_dir, k), Field(avg_dir, k)
         if resolved:
-            ax.plot(p.z2, p.intensity, color="#b9b8b0", lw=0.8, label=ref_label + ", resolved")
+            ax.plot(p.z2, p.intensity, color="#b9b8b0", lw=0.8, label=ref_label + ", unfiltered")
         ax.plot(p.z2, (np.abs(p.envelopes()) ** 2).sum(0), color=cu, lw=2.6,
-                label=ref_label + ", envelope")
+                label=ref_label + ", filtered around resonance")
         ax.plot(a.z2, a.intensity, color=ca, lw=1.4, marker="o" if resolved else None,
                 ms=3.5, label=avg_label)
         ax.set(xlabel=r"$\bar z_2$", ylabel=r"$|A|^2$", ylim=(0, None),
@@ -257,8 +257,8 @@ def figures(case, ref, deck_mesh, avg, fine, outdir):
         ax[0].legend(loc="upper center", bbox_to_anchor=(0.5, -0.16))
         spectra(ax[1], np.linspace(0.0, 2.5, 2501))
         ax[1].set_ylim(1e-9, 0.3)
-        ax[2].plot(z, t, color=cu, ls="--", label=ref_label + ", every frequency")
-        ax[2].plot(z, b, color=cu, lw=2.6, label=ref_label + r", 0.5-1.5 $\omega_r$")
+        ax[2].plot(z, t, color=cu, ls="--", label=ref_label + ", unfiltered")
+        ax[2].plot(z, b, color=cu, lw=2.6, label=ref_label + r", 0.5-1.5 $\omega_r$ only")
         ax[2].plot(za, ba, color=ca, marker="o", ms=4, label=avg_label)
         ax[2].set(xlabel=r"$\bar z$", ylabel=r"$\int|A|^2 d\bar z_2$", ylim=(0, None),
                   title="Field energy")
