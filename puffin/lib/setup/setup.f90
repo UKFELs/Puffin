@@ -326,8 +326,8 @@ contains
 !     each, about their own carriers exp(-i h z2/2rho) - see averaging.f90.
 
       if (qAveraged_G) then
-        call getAvgBands(iAvgHarmonics_G, ctx%field%bandHarm)
-        ctx%field%nComp = 2_ip * size(ctx%field%bandHarm, kind=ip)
+        call getAvgBands(iAvgHarmonics_G, ctx%field%band)
+        ctx%field%nComp = 2_ip * size(ctx%field%band, kind=ip)
       else
         ctx%field%nComp = 1_ip
       end if

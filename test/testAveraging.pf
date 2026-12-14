@@ -28,7 +28,7 @@ module testAveraging
   use pFUnit
   use puffin_kinds
   use puffin_constants, only: pi
-  use GlobalTypes, only: tUndulator, tFELFrame, tSimulationContext
+  use GlobalTypes, only: tAvgBand, tUndulator, tFELFrame, tSimulationContext
   use averaging, only: tAvgCoupling, getAvgUndAmps, getAvgPolarisation, &
                        getAvgEnvelope, getAvgCoupling, avgJJ, avgJJh, getResonantMomentum, &
                        tAvgFocusing, getAvgFocusCoef, getAvgFocusing, getAvgCarrierKz2, &
@@ -87,6 +87,15 @@ contains
     und%k_beta_y_sf = 0.0_wp
 
   end subroutine makeUnd
+
+
+  !> Bands sitting exactly on the given harmonics, as avgHarmonics makes them.
+  pure function bandsOn(harm) result(band)
+    integer(kind=ip), intent(in) :: harm(:)
+    type(tAvgBand) :: band(size(harm))
+    band%harm = harm
+    band%freq = real(harm, kind=wp)
+  end function bandsOn
 
 
   !> The betatron wavenumbers squared that the averaged focusing coefficients
@@ -259,7 +268,7 @@ contains
                                  qr(:,1:2), qi(:,1:2))
       else
         call getResonantMomentum(z(i), zc1, gm, p2m, frame%eta, frame%rho, cpl, &
-                                 qr, qi, [1_ip, iH])
+                                 qr, qi, bandsOn([1_ip, iH]))
       end if
       qx(i) = cmplx(qr(1,icx), qi(1,icx), kind=wp)
       qy(i) = cmplx(qr(1,icx+1), qi(1,icx+1), kind=wp)
@@ -567,7 +576,7 @@ contains
     real(kind=wp), dimension(3) :: sz2, sgam, sp2
     real(kind=wp) :: qr(3,2), qi(3,2), qrH(3,6), qiH(3,6)
     real(kind=wp) :: jx, jy, jxh, jyh
-    integer(kind=ip), allocatable :: bands(:)
+    type(tAvgBand), allocatable :: bands(:)
     integer(kind=ip) :: harmIn(8)
     character(len=9), parameter :: types(3) = ["planepole", "helical  ", "         "]
     integer :: k
@@ -583,7 +592,7 @@ contains
 
       call getResonantMomentum(0.4_wp, sz2, sgam, sp2, frame%eta, frame%rho, cpl, qr, qi)
       call getResonantMomentum(0.4_wp, sz2, sgam, sp2, frame%eta, frame%rho, cpl, &
-                               qrH, qiH, [1_ip, 3_ip, 5_ip])
+                               qrH, qiH, bandsOn([1_ip, 3_ip, 5_ip]))
 
       @assertEqual(0.0_wp, maxval(abs(qrH(:,1:2) - qr)), 0.0_wp)
       @assertEqual(0.0_wp, maxval(abs(qiH(:,1:2) - qi)), 0.0_wp)
@@ -611,14 +620,16 @@ contains
     harmIn = 0_ip
     call getAvgBands(harmIn, bands)
     @assertEqual(1, size(bands))
-    @assertEqual(1, bands(1))
+    @assertEqual(1, bands(1)%harm)
+    @assertEqual(1.0_wp, bands(1)%freq, 0.0_wp)
 
     harmIn(2) = 5_ip
     harmIn(5) = 3_ip
     harmIn(6) = 9_ip
     call getAvgBands(harmIn, bands)
     @assertEqual(4, size(bands))
-    @assertEqual([1, 3, 5, 9], bands)
+    @assertEqual([1, 3, 5, 9], bands%harm)
+    @assertEqual([1.0_wp, 3.0_wp, 5.0_wp, 9.0_wp], bands%freq, 0.0_wp)
 
   end subroutine testHarmonicsLeaveFundamental
 
@@ -778,9 +789,10 @@ contains
   !! mode is the carrier itself.
   @test
   subroutine testCarrierOffset()
-    @assertEqual(-100.0_wp, getAvgCarrierKz2(0.005_wp, 1_ip), 1.0e-12_wp)
-    @assertEqual(-300.0_wp, getAvgCarrierKz2(0.005_wp, 3_ip), 1.0e-12_wp)
-    @assertEqual(-500.0_wp, getAvgCarrierKz2(0.005_wp, 5_ip), 1.0e-12_wp)
+    @assertEqual(-100.0_wp, getAvgCarrierKz2(0.005_wp, 1.0_wp), 1.0e-12_wp)
+    @assertEqual(-300.0_wp, getAvgCarrierKz2(0.005_wp, 3.0_wp), 1.0e-12_wp)
+    @assertEqual(-500.0_wp, getAvgCarrierKz2(0.005_wp, 5.0_wp), 1.0e-12_wp)
+    @assertEqual(-75.0_wp, getAvgCarrierKz2(0.005_wp, 0.75_wp), 1.0e-12_wp)
   end subroutine testCarrierOffset
 
 
@@ -1243,8 +1255,8 @@ contains
     nf = ntrndsi_G * nz
     nc = 2
     if (present(harm)) then
-      ctx%field%bandHarm = [1_ip, harm]
-      nc = 2 * size(ctx%field%bandHarm)
+      ctx%field%band = bandsOn([1_ip, harm])
+      nc = 2 * size(ctx%field%band)
     end if
     ctx%field%nComp = nc
     ctx%field%nEnv = nc

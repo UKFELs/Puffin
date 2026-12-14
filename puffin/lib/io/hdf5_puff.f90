@@ -179,9 +179,9 @@ contains
             else if (ic == 2_ip) then
               cSfx = "_y"
             else if (mod(ic, 2_ip) == 1_ip) then
-              write(cSfx, '("_h", i0, "x")') ctx%field%bandHarm((ic + 1_ip) / 2_ip)
+              write(cSfx, '("_h", i0, "x")') ctx%field%band((ic + 1_ip) / 2_ip)%harm
             else
-              write(cSfx, '("_h", i0, "y")') ctx%field%bandHarm((ic + 1_ip) / 2_ip)
+              write(cSfx, '("_h", i0, "y")') ctx%field%band((ic + 1_ip) / 2_ip)%harm
             end if
 
             call outputH5Field3DID(time, sz_loc, iL, error, ctx%field%tlflen, &
