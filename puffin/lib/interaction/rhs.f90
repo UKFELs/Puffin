@@ -167,7 +167,7 @@ contains
     call getP2Avg(sp2, sgam, spr, spi, ctx%frame%eta, ctx%frame%gamma_ref, &
                   ctx%frame%aw, cpl%pqSq)
     call getResonantMomentum(sZ, sz2, sgam, sp2, ctx%frame%eta, ctx%frame%rho, cpl, &
-                             sprRes, spiRes, ctx%field%bandHarm)
+                             sprRes, spiRes, ctx%field%band)
   else
     call getP2(sp2, sgam, spr, spi, ctx%frame%eta, ctx%frame%gamma_ref, ctx%frame%aw)
   end if

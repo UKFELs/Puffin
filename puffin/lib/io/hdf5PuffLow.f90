@@ -554,7 +554,7 @@ contains
     if (ctx%flags%period_averaged) then
       call addH5IntegerAttribute(dset_id, "qAveraged", 1_ip, aspace_id)
       call addH5FloatAttribute(dset_id, "kz2Carrier", &
-                                getAvgCarrierKz2(ctx%frame%rho, 1_ip), aspace_id)
+                                getAvgCarrierKz2(ctx%frame%rho, 1.0_wp), aspace_id)
       call addH5StringAttribute(dset_id, "pperpMeaning", &
                                 "slow part only, undulator quiver carried analytically", &
                                 aspace_id)
@@ -586,9 +586,9 @@ contains
 
     call addH5IntegerAttribute(dset_id, "nFieldComp", ctx%field%nComp, aspace_id)
 
-    if (ctx%flags%period_averaged .and. allocated(ctx%field%bandHarm)) then
+    if (ctx%flags%period_averaged .and. allocated(ctx%field%band)) then
       call addH5IntegerArrayAttribute(dset_id, "fieldCompHarmonic", &
-                                      [(ctx%field%bandHarm((ic + 1_ip) / 2_ip), &
+                                      [(ctx%field%band((ic + 1_ip) / 2_ip)%harm, &
                                         ic = 1_ip, ctx%field%nComp)])
     else
       call addH5IntegerArrayAttribute(dset_id, "fieldCompHarmonic", &
