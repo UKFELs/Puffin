@@ -1,0 +1,40 @@
+! SI-mode (qScaled = .false.) 1D run from a sliced dist file, for
+! test/testMPIIntegrationSIDist.pf.in. Only the step-0 beam is checked, so
+! the run is one short undulator period on a coarse mesh. See
+! make_si_dist.py for the beam.
+&MDATA
+ qScaled                = .false.
+ qOneD                  = .true.
+ qFieldEvolve           = .true.
+ qElectronsEvolve       = .true.
+ qElectronFieldCoupling = .true.
+ qFocussing             = .false.
+ qDiffraction           = .false.
+ qUndEnds               = .false.
+ q_noise                = .false.
+ beam_file              = 'inputs/dist_si/si_dist_beam_1d.in'
+ sElectronThreshold     = 0.0
+ iNumNodesX             = 17
+ iNumNodesY             = 17
+ nodesPerLambdar        = 4
+ sFModelLengthX         = 5.0e-04
+ sFModelLengthY         = 5.0e-04
+ sFModelLengthZ2        = 3.0e-14
+ iRedNodesX             = 5
+ iRedNodesY             = 5
+ sFiltFrac              = 0.3
+ sDiffFrac              = 1.0
+ sBeta                  = 1.0
+ seed_file              = 'inputs/dist_si/si_dist_seed.in'
+ srho                   = 0.02322742
+ saw                    = 1.26893771
+ sgamma_r               = 196.695118
+ lambda_w               = 0.018
+ zundType               = ''
+ stepsPerPeriod         = 4
+ nPeriods               = 1
+ sZ0                    = 0.0
+ iWriteNthSteps         = 1000
+ iWriteIntNthSteps      = 1000
+ iRandSeed              = 1
+ /

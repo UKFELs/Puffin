@@ -80,6 +80,22 @@ py(:), gamma(:),  &
 
       call getHeaders(fname, dz2, nZ2G, sgx1D, sgy1D)
 
+      if (.not. qscaled_G) then
+
+         ! In SI mode the header is in the same units as the slice columns:
+         ! Dz2 is the slice spacing in seconds (like the z2 column), and
+         ! sigx1D/sigy1D are rms beam radii in metres. Convert them to the
+         ! scaled z2 and xbar used everywhere below. Dz2 sets the beam
+         ! length passed to splitBeam and the slice width in getMPsFDists;
+         ! sigx1D/sigy1D set the 1D beam area ata_G that divides the
+         ! scaled peak density npk_bar_G.
+
+         call scaleT(dz2, frame%cooperation_length)
+         call scaleX(sgx1D, frame%gain_length, frame%cooperation_length)
+         call scaleX(sgy1D, frame%gain_length, frame%cooperation_length)
+
+      end if
+
 !  if (qOneD_G) then
 !    nMPDims(:, iX_CG) = 1
 !    nMPDims(:, iY_CG) = 1
@@ -246,10 +262,13 @@ py(:), gamma(:),  &
          call scaleX(xdl, frame%gain_length, frame%cooperation_length)
          call scaleX(yml, frame%gain_length, frame%cooperation_length)
          call scaleX(ydl, frame%gain_length, frame%cooperation_length)
-         call scalePX(pxml, frame%gamma_ref * gam_ml, frame%aw)
-         call scalePX(pxdl, frame%gamma_ref * gam_ml, frame%aw)
-         call scalePX(pyml, frame%gamma_ref * gam_ml, frame%aw)
-         call scalePX(pydl, frame%gamma_ref * gam_ml, frame%aw)
+         ! pxbar = gamma * dx/dz / aw. The gamma column is the Lorentz
+         ! factor itself (it is only divided by gamma_ref later, in
+         ! removeLowNC), so it must not be multiplied by gamma_ref here.
+         call scalePX(pxml, gam_ml, frame%aw)
+         call scalePX(pxdl, gam_ml, frame%aw)
+         call scalePX(pyml, gam_ml, frame%aw)
+         call scalePX(pydl, gam_ml, frame%aw)
 
 
       end if
