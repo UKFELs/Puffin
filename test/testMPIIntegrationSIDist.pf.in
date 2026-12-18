@@ -1,0 +1,158 @@
+!> Beam loading from a sliced 'dist' file in SI mode (qScaled = .false.).
+!!
+!! Checks the step-0 beam against what the dist file asks for, rather than
+!! against golden files, so the test says directly whether the SI columns and
+!! header were converted correctly:
+!!
+!!   * the beam's time extent: slice centres from 6 fs to 24 fs, slice
+!!     spacing Dz2 = 2 fs, so 5 fs to 25 fs once each slice is filled
+!!     (3D only; in 1D every macroparticle sits at its slice centre)
+!!   * its total charge, 10 slices of 1e7 electrons = 16.02 pC
+!!   * the rms divergence x' = dx/dz, 50 urad (3D only)
+!!   * the 1D beam area ata = 2 pi sigx1D sigy1D, in scaled units (1D only)
+!!
+!! Each of these was wrong before the fix: px came out gamma_r times too
+!! large (x' of 9.8 mrad), the header Dz2 was used as if already scaled (the
+!! beam filled 18 fs, not 20), and in 1D sigx1D/sigy1D were used in metres,
+!! making ata smaller by a factor Lg*Lc.
+!!
+!! Two features of the dist loader, neither touched here, set the tolerances:
+!!
+!!   * In 3D the slices are filled from quasi-random sequences (qEquiXY is
+!!     false), and that path always adds shot noise (applyNoise) whatever
+!!     q_noise says: each macroparticle's weight is Poisson-sampled and its z2
+!!     jittered by up to Dz2/(2 sqrt(Nk)). So the 3D values carry RNG noise,
+!!     about 1e-4 on the charge and under 0.01 Dz2 on each end of the beam.
+!!     The decks pin iRandSeed, so a run repeats on one toolchain, but the
+!!     tolerances are what make the test portable. The bugs they catch are a
+!!     factor 200 in x' and Dz2/2 at each end.
+!!   * In 1D the energy spread is sampled on a +/-3 sigma grid whose weights are
+!!     not renormalised, so the beam carries erf(3/sqrt(2)) = 0.9973 of the
+!!     file's charge. That path draws no random numbers, so it is checked
+!!     tightly.
+!!
+!! The input files, and the script that wrote the dist file, are in
+!! test/inputs/dist_si/.
+!!
+!! This file is a template. test/CMakeLists.txt configures one copy per case
+!! (si_dist_3d, si_dist_1d), each built into its own test binary so that
+!! puffin_main starts from clean globals. This copy runs @SI_CASE@.
+
+module @SI_MODULE@
+
+  use pFUnit
+  use MPI
+  use HDF5
+  use puffin_kinds
+  use puffin_mod, only: puffin_main
+  use H5in, only: getMacroparticleCount, readH5BeamDataOntoRootProcess
+  use globals, only: npk_bar_G, ata_G
+  use puffin_mpiInfo, only: tProcInfo_G
+  implicit none
+
+  logical, parameter :: qOneD = @SI_ONED@
+
+  ! What the dist file (test/inputs/dist_si/si_dist.dist) and deck ask for
+  real(kind=wp), parameter :: c_light = 2.99792458e8_wp
+  real(kind=wp), parameter :: q_e = 1.602176634e-19_wp
+  real(kind=wp), parameter :: gamma_r = 196.695118_wp, aw = 1.26893771_wp
+  real(kind=wp), parameter :: dt = 2.0e-15_wp, tFirst = 6.0e-15_wp, &
+                              tLast = 24.0e-15_wp
+  real(kind=wp), parameter :: charge = 10.0_wp * 1.0e7_wp * q_e
+  real(kind=wp), parameter :: sigXP = 50.0e-6_wp, sigX1D = 25.0e-6_wp
+
+contains
+
+  !> Read a scalar double attribute of the electrons dataset
+  function electronsAttr(zFile, attrName) result(val)
+    character(*), intent(in) :: zFile, attrName
+    real(kind=wp) :: val
+    integer(HID_T) :: file_id, dset_id, attr_id
+    integer(HSIZE_T), dimension(1) :: adims = [1]
+    integer :: error
+    call h5open_f(error)
+    call h5fopen_f(zFile, H5F_ACC_RDONLY_F, file_id, error)
+    call h5dopen_f(file_id, 'electrons', dset_id, error)
+    call h5aopen_name_f(dset_id, attrName, attr_id, error)
+    call h5aread_f(attr_id, H5T_NATIVE_DOUBLE, val, adims, error)
+    call h5aclose_f(attr_id, error)
+    call h5dclose_f(dset_id, error)
+    call h5fclose_f(file_id, error)
+  end function electronsAttr
+
+
+  @mpitest(npes=[2])
+  subroutine testSIDistBeam(this)
+
+    class(MpiTestMethod), intent(inout) :: this
+
+    character(len=1024_ip) :: deck, elecOut
+    logical :: qOK, file_exists
+    integer(kind=ip) :: nMPs
+    real(kind=wp), allocatable, dimension(:) :: x, y, z2, px, py, gam, chi, t
+    real(kind=wp) :: Lc, Lg, sumW, Q, rmsXP, ataExp
+
+    deck = 'inputs/dist_si/@SI_CASE@.in'
+    elecOut = 'inputs/dist_si/@SI_CASE@_electrons_0.h5'
+
+    call puffin_main(deck, qOK)
+    @assertTrue(qOK)
+
+    inquire(file=elecOut, exist=file_exists)
+    @assertTrue(file_exists)
+    if (anyExceptions()) return
+
+    nMPs = getMacroparticleCount(trim(elecOut))
+    if (.not. tProcInfo_G%qRoot) nMPs = 0_ip
+
+    allocate(x(nMPs), y(nMPs), z2(nMPs), px(nMPs), py(nMPs), gam(nMPs), &
+             chi(nMPs), t(nMPs))
+    call readH5BeamDataOntoRootProcess(trim(elecOut), x, y, z2, px, py, gam, &
+                                       chi, nMPs)
+
+    if (.not. tProcInfo_G%qRoot) return
+
+    ! These attributes match the run's own Lc and Lg to a few parts in 1e8
+    ! only, so checks that go through them use a 1e-6 tolerance.
+    Lc = electronsAttr(trim(elecOut), 'cooperationLength')
+    Lg = electronsAttr(trim(elecOut), 'gainLength')
+
+    t = z2 * Lc / c_light
+    sumW = sum(chi)
+
+!   Charge. In 1D the weights are per unit (scaled) area.
+
+    Q = sumW * npk_bar_G * q_e
+
+    if (qOneD) then
+
+      Q = Q * ata_G
+      @assertRelativelyEqual(erf(3.0_wp / sqrt(2.0_wp)) * charge, Q, 1.0e-8_wp, message='beam charge')
+
+!     Slice centres, and the 1D area from the header's sigx1D, sigy1D (m)
+
+      @assertRelativelyEqual(tFirst, minval(t), 1.0e-6_wp, message='first slice')
+      @assertRelativelyEqual(tLast, maxval(t), 1.0e-6_wp, message='last slice')
+
+      ataExp = 2.0_wp * acos(-1.0_wp) * sigX1D**2 / (Lg * Lc)
+      @assertRelativelyEqual(ataExp, ata_G, 1.0e-6_wp, message='1D beam area')
+
+    else
+
+      @assertRelativelyEqual(charge, Q, 1.0e-3_wp, message='beam charge')
+
+!     Slices filled out to +/- Dz2/2 about their centres
+
+      @assertEqual(tFirst - dt/2.0_wp, minval(t), 0.02_wp * dt, message='beam head')
+      @assertEqual(tLast + dt/2.0_wp, maxval(t), 0.02_wp * dt, message='beam tail')
+
+!     rms x' = px aw / (gamma_r * Gamma), Gamma = gamma / gamma_r
+
+      rmsXP = sqrt(sum(chi * (px * aw / (gamma_r * gam))**2) / sumW)
+      @assertRelativelyEqual(sigXP, rmsXP, 0.02_wp, message="rms x'")
+
+    end if
+
+  end subroutine testSIDistBeam
+
+end module @SI_MODULE@

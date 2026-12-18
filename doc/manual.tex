@@ -171,7 +171,7 @@ Figure \ref{inputs1} shows a schematic of the Puffin input decks. Puffin comes w
 
 
 
-\subsection{To scale or not to scale?}
+\subsection{To scale or not to scale?}\label{scaling}
 
 Although the Puffin algorithm uses scaled variables, the beam and radiation field parameters may be input in either SI units or the scaled units. Use the variable {\bf qscaled} in the main input file to specify whether scaled or SI units are being used. If $=$ {\bf .true.}, then Puffin expects scaled variables are being used. % If SI units are used, then the input parameters will be scaled according automatically to the scaling values specified in the main input file.
 
@@ -347,7 +347,7 @@ To use this, set the option dtype = `simple' in the nblist namelist in the beam 
 
 \subsubsection{Dist input}
 
-The input is composed of a description of temporal slices along the bunch, describing a Gaussian mean and standard deviation in every other dimension, along with Twiss $\alpha$ parameter, for each temporal slice. This information is used to generate the electron beam in Puffin. The slices must be spaced finely enough to sample the radiation field wavelength being amplified - so \textit{e.g} at least 10 per wavelength.
+The input is composed of a description of temporal slices along the bunch, describing a Gaussian mean and standard deviation in every other dimension, and the number of electrons, for each temporal slice (see Section~\ref{distfmt} for the file format and its units). This information is used to generate the electron beam in Puffin. The slices must be spaced finely enough to sample the radiation field wavelength being amplified - so \textit{e.g} at least 10 per wavelength.
 
 \subsubsection{Beam input}
 
@@ -1475,9 +1475,47 @@ Array of strings, of size {\bf nbeams}. Contains the name of the dist files to b
 
 Array of integers of size {\bf nbeams}. This specifies the length of the $5$ pseudo/semi-random sequences, and thus the number of macroparticles, to use for each equispaced temporal coordinate (in $\bar{z}_2$). [$1000$]
 
-{\bf inmpsGam}
+{\bf inmps1DGam}
 
 Number of macroparticles to use in the energy dimension, for the `crystal' beam case, in $1$D mode only.
+
+\subsubsection{Dist file format}\label{distfmt}
+
+A dist file is a text file describing the beam slice by slice. Its first two lines are ignored, then come two header lines, read as name, $=$, value pairs:
+
+\begin{verbatim}
+ipts = 10   Dz2 = 2.0E-15   aw = 1.27   lambdaw = 0.018   lambdar = 4.2E-07
+rho = 2.32E-02   sigx1D = 2.5E-05   sigy1D = 2.5E-05
+\end{verbatim}
+
+then four more ignored lines, then {\bf ipts} slices of two lines each, in this order:
+
+\begin{verbatim}
+z2  gamma  x  y  sig_x  sig_y  px  py
+sig_gamma  sig_px  sig_py  Ne
+\end{verbatim}
+
+Each slice gives the slice position, the mean and the $r.m.s.$ spread of the beam in each other dimension, and {\bf Ne}, the number of real electrons in the slice. {\bf ipts} is the number of slices, and {\bf Dz2} the spacing between them, which must be uniform: each slice is filled out to $\pm${\bf Dz2}$/2$ about its centre. In 1D the transverse columns are ignored, and the beam's transverse area is taken as $2\pi\,${\bf sigx1D}$\,${\bf sigy1D}; with several dist files, the last file's values are used. {\bf aw}, {\bf lambdaw}, {\bf lambdar} and {\bf rho} are read but not used; the main input file sets them.
+
+The units follow {\bf qScaled} in the main input file:
+
+\begin{center}
+\begin{tabular}{lll}
+\hline
+Quantity & {\bf qScaled $=$ .true.} & {\bf qScaled $=$ .false.} \\
+\hline
+{\bf z2}, {\bf Dz2} & $\bar{z}_2$ & $t$, seconds \\
+{\bf x}, {\bf y}, {\bf sig\_x}, {\bf sig\_y}, {\bf sigx1D}, {\bf sigy1D} & $\bar{x}$, $\bar{y}$ & metres \\
+{\bf px}, {\bf py}, {\bf sig\_px}, {\bf sig\_py} & $\bar{p}_x$, $\bar{p}_y$ & $dx/dz$, $dy/dz$, radians \\
+{\bf gamma}, {\bf sig\_gamma} & Lorentz factor $\gamma$ & Lorentz factor $\gamma$ \\
+{\bf Ne} & number of electrons & number of electrons \\
+\hline
+\end{tabular}
+\end{center}
+
+In SI mode Puffin converts these with the scaling of Section~\ref{scaling}: $\bar{z}_2 = ct/l_c$, $\bar{x} = x/\sqrt{l_g l_c}$, and $\bar{p}_x = \gamma\,(dx/dz)/a_w$, using each slice's own $\gamma$. In both modes {\bf gamma} is the Lorentz factor itself, not $\gamma/\gamma_r$: Puffin divides it by $\gamma_r$ after loading. Earlier versions of Puffin, in SI mode, scaled $\bar{p}_x$ with $\gamma_r\gamma$ instead of $\gamma$ and left {\bf Dz2}, {\bf sigx1D} and {\bf sigy1D} unconverted; SI dist files written to work around that must now be corrected.
+
+In 1D with {\bf inmps1DGam} set, the energy spread is sampled on a grid over $\pm 3\,${\bf sig\_gamma} whose weights are not renormalised, so the beam carries $\mathrm{erf}(3/\sqrt{2}) = 0.9973$ of the charge in the file. In 3D the slices are filled from the quasi-random sequences of {\bf nseqparts}, and shot noise is then always added, whatever {\bf q\_noise} is set to.
 
 
 \subsubsection{Namelist: bh5list}
