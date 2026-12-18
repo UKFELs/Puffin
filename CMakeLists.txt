@@ -59,6 +59,16 @@ else()
   find_package(FFTW3 REQUIRED)
 endif()
 
+# A parallel HDF5's CMake package (conda-forge hdf5 >= 2.x among them) names
+# MPI::MPI_C in its exported link interface without always finding MPI itself,
+# so a serial configure that has not defined that target fails at generate
+# time. Define it if an MPI is installed. Only the C component: MPI_Fortran_*
+# must stay unset here, or the real mpi.mod could shadow backends/serial/.
+# With a serial HDF5 this target is never linked.
+if (NOT ENABLE_PARALLEL)
+  find_package(MPI COMPONENTS C QUIET)
+endif()
+
 find_package(HDF5 COMPONENTS Fortran HL REQUIRED)
 
 # A serial build never calls the MPI-IO driver, but if the HDF5 that was found
