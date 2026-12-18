@@ -247,6 +247,32 @@ if (ENABLE_PARALLEL)
     )
   endforeach()
 
+  # Beam loading from a sliced dist file in SI mode (qScaled = .false.), 3D
+  # and 1D. These check the step-0 beam against the dist file directly, so
+  # there are no golden files. Same template-per-case pattern as above.
+  foreach(f si_dist.dist si_dist_beam.in si_dist_beam_1d.in si_dist_seed.in)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/dist_si/${f}"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/dist_si/${f}" COPYONLY)
+  endforeach()
+
+  foreach(entry "si_dist_3d|.false." "si_dist_1d|.true.")
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 SI_CASE)
+    list(GET entry 1 SI_ONED)
+    set(SI_MODULE "testSIDist_${SI_CASE}")
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/dist_si/${SI_CASE}.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/dist_si/${SI_CASE}.in" COPYONLY)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegrationSIDist.pf.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/${SI_MODULE}.pf" @ONLY)
+
+    add_pfunit_ctest (puffin_e2e_tests_${SI_CASE}
+      TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${SI_MODULE}.pf"
+      LINK_LIBRARIES puffin_mpi
+      MAX_PES 2
+    )
+  endforeach()
+
 else()
 
   add_pfunit_ctest (puffin_e2e_tests_serial
