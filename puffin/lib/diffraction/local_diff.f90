@@ -18,6 +18,16 @@
 !> falls off as 1/distance. Halo values wrap round the mesh ends, as the
 !> global FFT does.
 !>
+!> With qDiffBlend the hard cut between slabs becomes a cross-fade. Each slab
+!> is weighted by w before its FFT and by w again after it, and the overlaps
+!> are sent back to their owners and summed:
+!>   A' = sum_j w_j F^-1 T F w_j A,  with sum_j w_j**2 = 1 at every node.
+!> The weights neither add nor remove energy and |T| <= 1, so the step cannot
+!> amplify the field, whatever the halo length. (The hard cut can: the kernel
+!> tail lost beyond a short halo makes it slightly amplifying, every step.)
+!> w falls from 1 to 0 over the 2*iDiffHalo nodes centred on each cut, so
+!> iDiffHalo may be at most half the shortest slab.
+!>
 !> diffTransfer is shared with the global path, so the global and local runs
 !> can be compared like for like.
 
@@ -29,7 +39,7 @@ use transforms, only: Afftw, tTransInfo_G, pi
 use puffin_fftw3, only: fftw_alloc_complex, fftw_plan_dft_3d, fftw_execute_dft, &
   FFTW_FORWARD, FFTW_BACKWARD, FFTW_MEASURE, FFTW_ESTIMATE
 use Globals, only: NX_G, NY_G, NZ2_G, sLengthOfElmZ2_G, kx_G, ky_G, fieldMesh, iPeriodic, &
-  sfilt, sperwaves_G, iDiffHalo
+  sfilt, sperwaves_G, iDiffHalo, qDiffBlend
 use mpi, only: MPI_ALLGATHER, MPI_INTEGER, MPI_ISSEND, MPI_RECV, MPI_WAITALL, &
   MPI_DOUBLE_PRECISION, MPI_STATUS_SIZE
 
@@ -66,6 +76,13 @@ type(tRun), allocatable, save :: sends(:), recvs(:), selfs(:)
 
 type(tBuf), allocatable, save :: sbuf(:)
 integer, allocatable, save :: sreq(:), sstats(:,:)
+
+! Blended slabs only: the weight at each z2 node of the extended block, and the
+! buffers and requests that carry the overlaps back, one per receive run.
+
+real(kind=wp), allocatable, save :: wBlend(:)
+type(tBuf), allocatable, save :: rbuf(:)
+integer, allocatable, save :: rreq(:), rstats(:,:)
 
 ! The smooth filter's diffraction factor depends on x and y only through
 ! kx**2 + ky**2, so, as in multiplyexp, exp() is evaluated once per pair of
@@ -339,6 +356,35 @@ subroutine haloRuns(p, starts, counts, runs)
 end subroutine haloRuns
 
 
+!> Blending weight at position e (0-based) of an extended block whose slab has
+!> n nodes and whose halo is w nodes wide: 1 in the middle, falling to 0 over
+!> the 2w nodes centred on each cut, and 0 in any FFT padding beyond. The two
+!> slabs that meet at a cut have weights sin(a) and cos(a) at each node, so
+!> their squares sum to 1.
+
+elemental real(kind=wp) function blendWeight(e, n, w)
+
+  integer(kind=ip), intent(in) :: e, n, w
+  real(kind=wp) :: tl, tr
+
+  if (w == 0) then
+    blendWeight = merge(1.0_wp, 0.0_wp, e < n)
+    return
+  end if
+  tl = min(max((real(e, kind=wp) + 0.5_wp) / real(2 * w, kind=wp), 0.0_wp), 1.0_wp)
+  tr = min(max((real(n + 2 * w - e, kind=wp) - 0.5_wp) / real(2 * w, kind=wp), 0.0_wp), 1.0_wp)
+  blendWeight = fade(tl) * fade(tr)
+
+contains
+
+  pure real(kind=wp) function fade(t)
+    real(kind=wp), intent(in) :: t
+    fade = sin(0.5_wp * pi * sin(0.5_wp * pi * t)**2)
+  end function fade
+
+end function blendWeight
+
+
 subroutine initLocal(qMeasure)
 
   logical, intent(in) :: qMeasure
@@ -363,6 +409,12 @@ subroutine initLocal(qMeasure)
   call MPI_ALLGATHER(mine(1), 1, MPI_INTEGER, starts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
   call MPI_ALLGATHER(mine(2), 1, MPI_INTEGER, counts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
 
+  if (qDiffBlend) then
+    if (2_ip * wL > minval(counts, mask=counts > 0)) then
+      error stop "LocalDiff: qDiffBlend needs iDiffHalo <= half the shortest z2 slab"
+    end if
+  end if
+
   allocate(sends(0), recvs(0), selfs(0))
   do p = 0, nproc - 1
     call haloRuns(p, starts, counts, runs)
@@ -382,6 +434,13 @@ subroutine initLocal(qMeasure)
     allocate(sbuf(i)%a(NX_G, NY_G, sends(i)%n))
   end do
 
+  if (qDiffBlend) then
+    allocate(rbuf(size(recvs)), rreq(size(recvs)), rstats(MPI_STATUS_SIZE, max(size(recvs), 1)))
+    do i = 1, size(recvs)
+      allocate(rbuf(i)%a(NX_G, NY_G, recvs(i)%n))
+    end do
+  end if
+
   if (nLoc > 0) then
     nExt = niceLength(nLoc + 2_ip * wL)
     cbuf = fftw_alloc_complex(int(NX_G * NY_G * nExt, C_SIZE_T))
@@ -392,6 +451,7 @@ subroutine initLocal(qMeasure)
     bplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
                               Aext, Aext, FFTW_BACKWARD, flag)
     allocate(kz2Ext(0:nExt-1), kperp2(NX_G, NY_G))
+    if (qDiffBlend) wBlend = blendWeight([(m, m = 0, nExt - 1)], nLoc, wL)
     Lext = real(nExt, kind=wp) * sLengthOfElmZ2_G
     maxk = ceiling(real(nExt, kind=wp) / 2.0_wp)
     do m = 0, nExt - 1
@@ -409,6 +469,7 @@ subroutine initLocal(qMeasure)
   if (tProcInfo_G%qroot) then
     print "(a,i0,a,i0,a,i0,a)", " Local z2 diffraction: halo ", wL, " nodes, slab ", nLoc, &
           " -> FFT length ", nExt, " on rank 0"
+    if (qDiffBlend) print "(a)", " Local z2 diffraction: neighbouring slabs blended over the halo"
   end if
 
   qInit = .true.
@@ -459,6 +520,12 @@ subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
 
   if (nLoc == 0) return
 
+  if (qDiffBlend) then
+    do iz = 1, nExt
+      Aext(:, :, iz) = wBlend(iz) * Aext(:, :, iz)
+    end do
+  end if
+
   cutoff = filterCutoff()
 
   call fftw_execute_dft(fplanL, Aext, Aext)
@@ -474,8 +541,52 @@ subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
   end do
   call fftw_execute_dft(bplanL, Aext, Aext)
 
-  Afftw(:, :, 1:nLoc) = Aext(:, :, wL+1:wL+nLoc) / real(NX_G * NY_G * nExt, kind=wp)
+  if (qDiffBlend) then
+    do iz = 1, nExt
+      Aext(:, :, iz) = (wBlend(iz) / real(NX_G * NY_G * nExt, kind=wp)) * Aext(:, :, iz)
+    end do
+    call returnOverlaps()
+  else
+    Afftw(:, :, 1:nLoc) = Aext(:, :, wL+1:wL+nLoc) / real(NX_G * NY_G * nExt, kind=wp)
+  end if
 
 end subroutine LocalDiffraction
+
+
+!> Blended slabs: form Afftw from this rank's own nodes plus the overlaps. The
+!> halo exchange runs backwards: what was received into the halo goes back to
+!> its owner, which adds it in. A rank with no slab takes no part, as it has no
+!> runs in either direction.
+
+subroutine returnOverlaps()
+
+  integer :: i, ierr, stat(MPI_STATUS_SIZE), cnt
+  integer(kind=ip) :: l0
+
+  do i = 1, size(recvs)
+    rbuf(i)%a(:, :, :) = Aext(:, :, recvs(i)%e0+1:recvs(i)%e0+recvs(i)%n)
+    cnt = 2 * int(size(rbuf(i)%a))
+    call MPI_ISSEND(rbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, recvs(i)%owner, int(recvs(i)%e0), &
+                    tProcInfo_G%comm, rreq(i), ierr)
+  end do
+
+  Afftw(:, :, 1:nLoc) = Aext(:, :, wL+1:wL+nLoc)
+  do i = 1, size(selfs)
+    l0 = selfs(i)%g0 - myStart
+    Afftw(:, :, l0+1:l0+selfs(i)%n) = Afftw(:, :, l0+1:l0+selfs(i)%n) + &
+      Aext(:, :, selfs(i)%e0+1:selfs(i)%e0+selfs(i)%n)
+  end do
+
+  do i = 1, size(sends)
+    l0 = sends(i)%g0 - myStart
+    cnt = 2 * int(size(sbuf(i)%a))
+    call MPI_RECV(sbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, sends(i)%dest, int(sends(i)%e0), &
+                  tProcInfo_G%comm, stat, ierr)
+    Afftw(:, :, l0+1:l0+sends(i)%n) = Afftw(:, :, l0+1:l0+sends(i)%n) + sbuf(i)%a
+  end do
+
+  if (size(recvs) > 0) call MPI_WAITALL(size(recvs), rreq, rstats, ierr)
+
+end subroutine returnOverlaps
 
 end module LocalDiff

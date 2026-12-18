@@ -34,7 +34,8 @@ public :: ata_G, c, chic_disp, chic_slip, chic_zbar, cmd_call_G, dadz_w, delmz, 
            numOfDrifts, numOfModulations, numOfQuads, numOfUnds, NX_G, NY_G, NZ2_G, outnodex_G, &
            outnodey_G, pi, procelectrons_G, q_e, qDiffraction_G, qDump_G, qDumpEnd_G, &
            qElectronFieldCoupling_G, qElectronsEvolve_G, qEquiXY_G, qFieldEvolve_G, qFilter, &
-           qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, sFiltDamp, iDiffHalo, &
+           qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, qDiffBlend, &
+           sFiltDamp, iDiffHalo, &
            qFixCharge_G, qFMesh_G, qFocussing_G, qhdf5_G, qInitWrLat_G, qMatchS_G, qMod_G, &
            qAveraged_G, qOneD_G, qResume, qResume_G, qRndEj_G, qRndFj_G, qscaled_G, qsdds_G, &
            qSeparateStepFiles_G, &
@@ -414,6 +415,9 @@ logical   ::  qDiffLocal         ! Diffract each rank's z2 slab with its own loc
                                  ! FFT plus a halo of iDiffHalo nodes each side,
                                  ! instead of the global FFTW-MPI transform
 
+logical   ::  qDiffBlend         ! With qDiffLocal: cross-fade neighbouring slabs
+                                 ! over the halo instead of cutting hard between
+                                 ! them, so the step cannot amplify the field
 integer(kind=ip) :: iDiffHalo    ! halo width for qDiffLocal, in z2 nodes
 
 
