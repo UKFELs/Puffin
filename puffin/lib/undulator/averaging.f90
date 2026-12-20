@@ -116,7 +116,8 @@
 !> band's source and its share of dGamma/dz, energy is conserved summed over
 !> every component, and |A_perp|^2 averages to the sum of |B|^2 over all of
 !> them.  Each band diffracts at its own physical wavenumber, its envelope's
-!> kz2 less h/2rho (getAvgCarrierKz2).
+!> kz2 less f/2rho, f = band%freq (getAvgCarrierKz2).  Here f = h, the case
+!> derived above; the drive phase below is still h theta.
 !>
 !> The mesh is shared, so every band has the same envelope band in absolute
 !> frequency, h +- 1/(2 lambdarPerCell) in units of the resonant frequency.
@@ -435,6 +436,9 @@ contains
       do i = 1, size(sz2)
         theta = (sZ - sz2(i)) * inv2rho
         do ib = 2, nBand
+!         The drive phase is harm * theta, the band's carrier only while
+!         freq = harm, as getAvgBands sets it.  A band off its harmonic needs
+!         its phase built from freq (UKFELs/Puffin#155, step A3).
           hth = real(band(ib)%harm, kind=wp) * theta
           cth = cos(hth)
           sth = sin(hth)

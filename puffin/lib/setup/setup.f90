@@ -323,7 +323,8 @@ contains
 !     ctx%flags because the flags are populated after the first field layout.
 
 !     Averaged mode can carry odd harmonics as further (x, y) pairs, one band
-!     each, about their own carriers exp(-i h z2/2rho) - see averaging.f90.
+!     each, about their own carriers exp(-i f z2/2rho), f = band%freq (= h, the
+!     band's harmonic, for now) - see averaging.f90.
 
       if (qAveraged_G) then
         call getAvgBands(iAvgHarmonics_G, ctx%field%band)

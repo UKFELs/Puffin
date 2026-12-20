@@ -66,10 +66,15 @@ end type tFieldMesh
 ! 1a. AVERAGED-MODE BAND - One field band of averaged mode.
 !
 !     freq and harm answer different questions. freq is where the band's
-!     envelope sits, and sets its carrier's phase and diffraction wavenumber.
-!     harm is which harmonic of the electrons' own resonance drives it, and sets
-!     the Bessel orders of the coupling, so it has to be a whole number. Every
-!     band sits exactly on its harmonic for now, freq = harm.
+!     envelope sits: its carrier is exp(-i freq z2/2rho). harm is which
+!     harmonic of the electrons' own resonance drives it, and sets the Bessel
+!     orders of the coupling, so it has to be a whole number.
+!
+!     Every band sits exactly on its harmonic for now, freq = harm, and only
+!     diffraction reads freq (getAvgCarrierKz2). The coupling still builds the
+!     drive phase from harm (getResonantMomentum), and the output records
+!     harm, not freq (fieldCompHarmonic). Both have to move to freq before a
+!     band can sit off its harmonic (UKFELs/Puffin#155, step A3).
 ! ============================================================================
 type :: tAvgBand
     real(kind=wp) :: freq = 1.0_wp      ! carrier frequency / resonant frequency

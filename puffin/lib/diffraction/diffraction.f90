@@ -726,7 +726,8 @@ SUBROUTINE AbsorptionStep(sAl,sAnbr,sAnbi,h,kz2Carrier,ffact)
   REAL(KIND=WP), INTENT(IN) :: h,ffact
 
 ! Offset from the stored field's z2 wavenumber to the physical one - zero
-! normally, -h/2rho for band h in averaged mode. See multiplyexp.
+! normally, -f/2rho in averaged mode for a band of carrier frequency f
+! (band%freq). See multiplyexp.
 
   REAL(KIND=WP), INTENT(IN) :: kz2Carrier
 
