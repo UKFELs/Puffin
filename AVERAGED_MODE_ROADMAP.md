@@ -779,7 +779,7 @@ saturation-power ratios not at all (0.9984/0.9980/0.9981 and 0.9922/0.9931/0.993
 The claim "averaged mode discards CSE" needs narrowing: the in-band coherent start is the
 fundamental bunching and the envelope equation carries it. What one envelope cannot carry
 is the out-of-band part of the edge radiation, 2% of the total at `sSigEj_G = 0.01`. A
-square-ended bunch is still untested.
+square-ended bunch has since been run; see "CSE from square bunch ends" below.
 
 **Early total power is meaningless, and how meaningless depends on the unaveraged mesh.**
 The unaveraged field's in-band share at zbar 1.3 is 0.87, 0.70, 0.41 at n = 12, 24, 48 —
@@ -808,7 +808,17 @@ than one rank the gathered dumps hold the same particles in a different order. E
 else — count, weights, energies, relative z2 — is bit-identical at equal `iRandSeed` and
 equal rank count, verified at 1 and 4 ranks.
 
-Still open: 3D SASE, a second rho, helical SASE, square bunch ends.
+Still open: 3D SASE, a second rho, helical SASE, planar square bunch ends.
+
+### CSE from square bunch ends, 1D helical. Done
+
+`benchmark/averaged/run_compare_cse.py`, on the two `OptCommV165pp65-70` examples; tables
+and figures in `benchmark/averaged/README.md`. Against unaveraged n = 65, the averaged mode
+at 1 λr/cell follows the in-band energy of a 10 lc bunch from its CSE through saturation,
+5% low at worst after the first period and 2% low at the end. What it loses is the emission
+near zero frequency, which for a square end is half the total: a 2 lc bunch over 8 periods
+gives 47% of the unaveraged total energy, but 94% of the in-band. The shape of the secondary
+pulses after saturation differs at every envelope mesh, and has not been explained.
 
 ## W7 — Housekeeping
 
@@ -888,9 +898,8 @@ Honest limits of what has been shown, rather than open tasks:
   rate, is what a coarse envelope mesh loses.
 - **Every 3D validation is helical or plane-pole, seeded, noise-free, and flat-top**, and so
   is every 1D validation but the SASE one. 3D SASE has not been run, nor has a second rho,
-  nor helical SASE, nor a bunch with ends sharp on the carrier scale. The `sSigEj_G` scan
-  shows the residual does not track the edge length over a 40x range, not that a square end
-  would be carried.
+  nor helical SASE. A bunch with ends sharp on the carrier scale has been run in 1D and
+  helical only: its resonant CSE is carried, the half it radiates near zero frequency is not.
 - **The unaveraged reference is itself still drifting** wherever these residuals are quoted.
   At `nodesPerLambdar = 48` the SASE gain length still moves 0.4% per mesh halving, so the
   0.16% is a limit approached, not a converged value — the same caveat the seeded study's
