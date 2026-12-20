@@ -15,7 +15,7 @@ module checks
 use puffin_kinds, only: long, WP, IP
 use IO, only: tErrorLog_G, log_error
 use puffin_constants, only: pi, iX_CG, iY_CG, iZ2_CG, iPX_CG, iPY_CG, iGam_CG, &
-  iDiffraction_CG, iFocussing_CG, iOneD_CG, iResume_CG
+  iDiffraction_CG, iFocussing_CG, iOneD_CG, iResume_CG, nTransBoundNodes_CG
 use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, nSteps, &
                    qAveraged_G, sLambdarPerCell_G, iInputType_G, iReadH5_G, iReadMASP_G, &
                    iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
@@ -32,7 +32,7 @@ implicit none (type, external)
 private
 
 public :: checkparameters, chkAveraged, chkAvgLattice, getAvgBandGap, chkSmoothFilter, &
-          noDiffFilterCutoff
+          noDiffFilterCutoff, chkTransBoundary, minTransNodes
 
 
 contains
@@ -96,6 +96,9 @@ subroutine CheckParameters(sLenEPulse,iNumElectrons,nbeams,&
   end do
 
   call stpFSampleLens(iNodes,sWigglerLength,sLengthOfElm,qSwitches(iOneD_CG),qOKL)
+
+  call chkTransBoundary(iNodes, qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
+  if (.NOT. qOKL) goto 1000
 
   call chkAveraged(qSwitches(iResume_CG), iNodes(iZ2_CG), freqf, sSigE, mag, qOKL)
   if (.NOT. qOKL) goto 1000
@@ -406,6 +409,92 @@ SUBROUTINE stpFSampleLens(iNodes,sWigglerLength,sLengthOfElm,qOneD,qOK)
 2000 CONTINUE
 
 END SUBROUTINE stpFSampleLens
+
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+!> Reject a 3D run with diffraction whose transverse field mesh is too narrow
+!> for the absorbing boundary. Both absorbers in the diffraction step
+!> (diffraction.f90: AbsorptionStep, and AbsorbRealSpace for qAbsorbRealSpace
+!> or qDiffLocal) weight the field with getMask (masks.f90), whose x and y
+!> profiles (Mask1D2, Maskf4) put a cos^2 layer nb = nTransBoundNodes_CG
+!> nodes wide at each edge: nodes 1:nb and nx-nb+1:nx, falling to zero at
+!> nodes nb and nx-nb+1, with the interior nb+1:nx-nb left alone. Below minTransNodes that interior
+!> is empty and the mask is no longer what the code assumes:
+!>
+!>  - nx < nb: the layers index the node coordinates out of range (x(0) and
+!>    below), so the mask, and every result, is built from whatever memory
+!>    lies beside the array.
+!>  - nb <= nx < 2nb - 1: the two layers overlap. The second assignment
+!>    overwrites the first, giving a lopsided mask that covers the whole mesh
+!>    and damps the field where the beam is (11-18% of the resonant-band
+!>    energy lost on 21-node meshes, against none at 41).
+!>  - 2nb - 1 <= nx <= 2nb: the layers meet with no node between them, and
+!>    every node but the layers' own zeros is absorbing.
+!>
+!> None of these can mean what the input says, so the run stops before any
+!> work is done. Whether a wider mesh leaves room enough for the radiation
+!> depends on the radiation's width against sFModelLength, which no node
+!> count settles; that is a choice of model length, as it is at any mesh size.
+!> @param[in] iNodes Field nodes in x, y, z2
+!> @param[in] qOneD 1D run
+!> @param[in] qDiffraction Diffraction on
+!> @param[out] qOK False if the mesh is rejected
+
+subroutine chkTransBoundary(iNodes, qOneD, qDiffraction, qOK)
+
+  integer(kind=ip), intent(in) :: iNodes(:)
+  logical, intent(in) :: qOneD, qDiffraction
+  logical, intent(out) :: qOK
+
+  integer(kind=ip) :: nMin
+  character(len=20) :: zMin
+
+  qOK = .true.
+  if (qOneD .or. (.not. qDiffraction)) return
+
+  nMin = minTransNodes(nTransBoundNodes_CG)
+
+  if ((iNodes(iX_CG) >= nMin) .and. (iNodes(iY_CG) >= nMin)) return
+
+  qOK = .false.
+
+  if (tProcInfo_G%qRoot) then
+    print "(a)", " ERROR: the transverse field mesh is too narrow for the absorbing boundary:"
+    print "(a,i0,a,i0,a)", "   iNumNodesX = ", iNodes(iX_CG), ", iNumNodesY = ", &
+          iNodes(iY_CG), "."
+    print "(a,i0,a)", "   Diffraction absorbs the field in a layer ", nTransBoundNodes_CG, &
+          " nodes wide at each"
+    print "(a,i0,a)", "   transverse edge, so the mesh needs at least ", nMin, &
+          " nodes in x and in y"
+    print "(a)", "   to leave any node between the layers. On a narrower mesh the layers"
+    print "(a)", "   overlap, or run off the mesh, and damp the field where the beam is,"
+    print "(a)", "   so the result is not meaningful."
+    print "(a,i0,a)", "   Set iNumNodesX and iNumNodesY to at least ", nMin, &
+          " (widening sFModelLengthX/Y"
+    print "(a)", "   to keep the node spacing), or run without diffraction."
+  end if
+
+  write(zMin, "(i0)") nMin
+  call log_error("Transverse field mesh too narrow for the absorbing boundary: "// &
+                 "iNumNodesX and iNumNodesY must each be at least "//trim(zMin)// &
+                 " for a 3D run with diffraction.", tErrorLog_G)
+
+end subroutine chkTransBoundary
+
+
+!> The fewest transverse field nodes, in x or in y, that hold an absorbing
+!> layer nBound nodes wide at each edge with at least one node between them:
+!> 2 nBound + 1. See chkTransBoundary.
+!> @param[in] nBound Absorbing layer width at each edge, in nodes
+
+pure integer(kind=ip) function minTransNodes(nBound)
+
+  integer(kind=ip), intent(in) :: nBound
+
+  minTransNodes = 2_ip * nBound + 1_ip
+
+end function minTransNodes
 
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
