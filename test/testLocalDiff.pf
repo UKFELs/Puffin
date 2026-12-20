@@ -1,0 +1,261 @@
+!> Unit tests for the z2-local diffraction bookkeeping - see local_diff.f90 -
+!! and for the check that rejects the smooth filter without a cutoff.
+!!
+!! The halo exchange and the blended overlap return are driven entirely by
+!! the run lists haloRuns builds and the weights blendWeight gives, so these
+!! pin those down without MPI or a field mesh:
+!!
+!!  - every halo position of every receiver is filled exactly once, from the
+!!    rank that owns the global z2 slice it stands for, including across the
+!!    wrap at the mesh ends, from ranks the halo reaches past, and from the
+!!    receiver's own slab (the "self" runs);
+!!  - run ids, the MPI tags, are 1..n for each receiver whatever the slab
+!!    size, so they never approach MPI_TAG_UB;
+!!  - the blend weights of the two slabs meeting at a cut have squares that
+!!    sum to 1 at every node, which is what makes the blended step
+!!    non-amplifying;
+!!  - niceLength returns the smallest 7-smooth length;
+!!  - maxDiffHalo gives the widest halo the run accepts;
+!!  - noDiffFilterCutoff picks out the setups chkSmoothFilter rejects.
+!!
+!! haloRuns is also exercised beyond maxDiffHalo (halos wider than the mesh),
+!! which a run rejects, to check its bookkeeping never overflows there either.
+!!
+!! No MPI.
+
+module testLocalDiff
+
+  use pFUnit
+  use puffin_kinds
+  use LocalDiff, only: tRun, haloRuns, blendWeight, niceLength, maxDiffHalo
+  use checks, only: noDiffFilterCutoff
+
+  implicit none
+
+contains
+
+  !> Check the halo runs of every receiver in a layout with the given slab
+  !! sizes (in rank order, zeros allowed), halo width w.
+  subroutine checkLayout(counts, w)
+    integer, intent(in) :: counts(0:)
+    integer(kind=ip), intent(in) :: w
+
+    integer :: starts(0:size(counts)-1)
+    integer :: p, r, i
+    integer(kind=ip) :: nG, ne, e, g, k
+    integer, allocatable :: filled(:)
+    type(tRun), allocatable :: runs(:)
+
+    nG = sum(counts)
+    starts(0) = 0
+    do r = 1, size(counts) - 1
+      starts(r) = starts(r-1) + counts(r-1)
+    end do
+
+    do p = 0, size(counts) - 1
+
+      call haloRuns(p, starts, counts, w, nG, runs)
+
+      if (counts(p) == 0) then
+        @assertEqual(0, size(runs))
+        cycle
+      end if
+
+      ne = niceLength(int(counts(p), ip) + 2_ip * w)
+      allocate(filled(0:ne-1))
+      filled = 0
+
+      do i = 1, size(runs)
+        @assertEqual(i, runs(i)%id)
+        @assertEqual(p, runs(i)%dest)
+        @assertTrue(runs(i)%n > 0)
+        do k = 0, runs(i)%n - 1
+          e = runs(i)%e0 + k
+          g = runs(i)%g0 + k
+          ! The slice this position stands for, wrapping round the mesh
+          @assertEqual(modulo(int(starts(p), ip) - w + e, nG), g)
+          ! ... sent by the rank that owns it
+          @assertTrue(counts(runs(i)%owner) > 0)
+          @assertTrue(g >= starts(runs(i)%owner))
+          @assertTrue(g < starts(runs(i)%owner) + counts(runs(i)%owner))
+          filled(e) = filled(e) + 1
+        end do
+      end do
+
+      ! Halo positions (both sides, plus FFT padding) filled exactly once;
+      ! the slab's own positions never.
+      do e = 0, ne - 1
+        if ((e < w) .or. (e >= w + counts(p))) then
+          @assertEqual(1, filled(e))
+        else
+          @assertEqual(0, filled(e))
+        end if
+      end do
+
+      deallocate(filled)
+
+    end do
+
+  end subroutine checkLayout
+
+
+  @test
+  subroutine testHaloRunsEvenSlabs()
+    call checkLayout([10, 10], 4_ip)
+    call checkLayout([16, 16, 16, 16], 3_ip)
+  end subroutine testHaloRunsEvenSlabs
+
+
+  @test
+  subroutine testHaloRunsUnevenAndEmpty()
+    ! FFTW-MPI can leave trailing ranks with no slices
+    call checkLayout([11, 10], 4_ip)
+    call checkLayout([7, 7, 6, 0, 0], 2_ip)
+  end subroutine testHaloRunsUnevenAndEmpty
+
+
+  @test
+  subroutine testHaloRunsReachPastNeighbours()
+    ! Halo wider than a slab: filled from ranks beyond the neighbour, and
+    ! wrapping onto the receiver's own slab.
+    call checkLayout([5, 5, 5], 7_ip)
+    call checkLayout([10, 10], 12_ip)
+  end subroutine testHaloRunsReachPastNeighbours
+
+
+  @test
+  subroutine testHaloRunsNoHalo()
+    ! Zero halo: only FFT padding, if any, needs filling
+    call checkLayout([11, 10], 0_ip)
+  end subroutine testHaloRunsNoHalo
+
+
+  @test
+  subroutine testRunIdsStaySmall()
+    ! Big slabs: tags are run indices, not node positions
+    integer :: starts(0:1) = [0, 60000], counts(0:1) = [60000, 60000]
+    type(tRun), allocatable :: runs(:)
+    call haloRuns(0, starts, counts, 128_ip, 120000_ip, runs)
+    @assertTrue(size(runs) > 0)
+    @assertTrue(maxval(runs%id) <= size(runs))
+    @assertTrue(maxval(runs%e0) > 32767)
+  end subroutine testRunIdsStaySmall
+
+
+  @test
+  subroutine testBlendWeightsSumSquaresToOne()
+    integer(kind=ip) :: n1, n2, w, d
+    real(kind=wp) :: wl, wr
+    integer(kind=ip), parameter :: ns(3) = [8_ip, 11_ip, 20_ip], ws(3) = [1_ip, 3_ip, 4_ip]
+    integer :: i, j
+
+    do i = 1, size(ns)
+      do j = 1, size(ws)
+        n1 = ns(i)
+        n2 = ns(size(ns) + 1 - i)
+        w = ws(j)
+        if (2 * w > min(n1, n2)) cycle
+        ! Node d places right of the cut between a left slab (n1) and a right
+        ! slab (n2), across the 2w nodes the two blocks share.
+        do d = -w, w - 1
+          wl = blendWeight(w + n1 + d, n1, w)
+          wr = blendWeight(w + d, n2, w)
+          @assertEqual(1.0_wp, wl**2 + wr**2, 1.0e-14_wp)
+        end do
+      end do
+    end do
+  end subroutine testBlendWeightsSumSquaresToOne
+
+
+  @test
+  subroutine testBlendWeightsInteriorAndPadding()
+    integer(kind=ip) :: e
+    ! Slab of 20, halo 4: blocks of 28 with 2w = 8 fades at each end.
+    do e = 8, 19
+      @assertEqual(1.0_wp, blendWeight(e, 20_ip, 4_ip), 1.0e-14_wp)
+    end do
+    ! FFT padding beyond the block carries nothing
+    do e = 28, 31
+      @assertEqual(0.0_wp, blendWeight(e, 20_ip, 4_ip), 0.0_wp)
+    end do
+    ! No halo: 1 on the slab, 0 on padding
+    @assertEqual(1.0_wp, blendWeight(0_ip, 5_ip, 0_ip), 0.0_wp)
+    @assertEqual(0.0_wp, blendWeight(5_ip, 5_ip, 0_ip), 0.0_wp)
+  end subroutine testBlendWeightsInteriorAndPadding
+
+
+  @test
+  subroutine testMaxDiffHalo()
+    ! Cut: a slab plus two halos fits the mesh, (nG - largest slab) / 2
+    @assertEqual(5_ip, maxDiffHalo([10, 10], 20_ip, .false.))
+    @assertEqual(5_ip, maxDiffHalo([11, 10], 21_ip, .false.))
+    @assertEqual(6_ip, maxDiffHalo([7, 7, 6, 0, 0], 20_ip, .false.))
+    ! Blend: also at most half the shortest (non-empty) slab
+    @assertEqual(5_ip, maxDiffHalo([10, 10], 20_ip, .true.))
+    @assertEqual(3_ip, maxDiffHalo([7, 7, 6, 0, 0], 20_ip, .true.))
+    @assertEqual(30_ip, maxDiffHalo([60, 60, 60, 60], 240_ip, .true.))
+    ! One non-empty slab holding the whole mesh: no room for a halo
+    @assertEqual(0_ip, maxDiffHalo([20, 0], 20_ip, .false.))
+    @assertEqual(0_ip, maxDiffHalo([20, 0], 20_ip, .true.))
+  end subroutine testMaxDiffHalo
+
+
+  @test
+  subroutine testHaloRunsFarBeyondMesh()
+    ! 4 ranks of 5, halo 64: ~26 runs, which overflowed the old fixed-size
+    ! scratch array (4 * ranks + 8 = 24). The run would reject this halo, but
+    ! the bookkeeping must still be right.
+    call checkLayout([5, 5, 5, 5], 64_ip)
+  end subroutine testHaloRunsFarBeyondMesh
+
+
+  @test
+  subroutine testNoDiffFilterCutoff()
+    ! Periodic mesh of ~1 wave: multiplyexp turns the cutoff off
+    @assertTrue(noDiffFilterCutoff(.true., 1.0_wp, 0.3_wp))
+    @assertTrue(noDiffFilterCutoff(.true., 1.1_wp, 0.3_wp))
+    @assertFalse(noDiffFilterCutoff(.true., 2.0_wp, 0.3_wp))
+    ! Temporal mesh: a cutoff unless sFiltFrac asks for none
+    @assertFalse(noDiffFilterCutoff(.false., 1.0_wp, 0.3_wp))
+    @assertTrue(noDiffFilterCutoff(.false., 1.0_wp, 0.0_wp))
+    @assertTrue(noDiffFilterCutoff(.true., 2.0_wp, 0.0_wp))
+  end subroutine testNoDiffFilterCutoff
+
+
+  @test
+  subroutine testNiceLength()
+    integer(kind=ip) :: n, m, k
+
+    @assertEqual(7_ip, niceLength(7_ip))
+    @assertEqual(12_ip, niceLength(11_ip))
+    @assertEqual(14_ip, niceLength(13_ip))
+    @assertEqual(270_ip, niceLength(263_ip))
+
+    do n = 1, 300
+      m = niceLength(n)
+      @assertTrue(m >= n)
+      @assertTrue(isSmooth(m))
+      ! ... and the smallest such
+      do k = n, m - 1
+        @assertFalse(isSmooth(k))
+      end do
+    end do
+
+  contains
+
+    logical function isSmooth(v)
+      integer(kind=ip), intent(in) :: v
+      integer(kind=ip) :: r
+      integer :: f
+      r = v
+      do f = 2, 7
+        do while (mod(r, int(f, ip)) == 0)
+          r = r / f
+        end do
+      end do
+      isSmooth = (r == 1)
+    end function isSmooth
+
+  end subroutine testNiceLength
+
+end module testLocalDiff
