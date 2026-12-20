@@ -483,6 +483,7 @@ contains
     type(tSimulationContext), intent(in) :: ctx
 
     integer(kind=ip) :: ic
+    real(kind=wp) :: freq1
 
     CALL addH5FloatAttribute(dset_id, "time", simtime, aspace_id)
 
@@ -545,16 +546,19 @@ contains
 !   kz2Carrier     the carrier the stored field is an envelope about: a field array
 !                  value is A_perp = aperp * exp(i kz2Carrier z2) (times the
 !                  polarisation factor).  Zero unaveraged, where aperp already
-!                  resolves the carrier, so applying it is a no-op there.  The
-!                  fundamental's; a harmonic band's is h times it (see
-!                  fieldCompHarmonic below).
+!                  resolves the carrier, so applying it is a no-op there.  Band
+!                  1's, the fundamental at f = 1; band b's is f_b times it,
+!                  f_b = band(b)%freq.  Every band sits on its harmonic for now,
+!                  f_b = h, so fieldCompHarmonic below gives f_b too.
 !   pperpMeaning   whether electron px, py carry the undulator quiver or only their
 !                  slow (betatron) part.
 
     if (ctx%flags%period_averaged) then
+      freq1 = 1.0_wp
+      if (allocated(ctx%field%band)) freq1 = ctx%field%band(1)%freq
       call addH5IntegerAttribute(dset_id, "qAveraged", 1_ip, aspace_id)
       call addH5FloatAttribute(dset_id, "kz2Carrier", &
-                                getAvgCarrierKz2(ctx%frame%rho, 1_ip), aspace_id)
+                                getAvgCarrierKz2(ctx%frame%rho, freq1), aspace_id)
       call addH5StringAttribute(dset_id, "pperpMeaning", &
                                 "slow part only, undulator quiver carried analytically", &
                                 aspace_id)
@@ -574,11 +578,17 @@ contains
 !   fieldCompMeaning  what a component is. Unaveraged, one complex pair already
 !                  holds both polarisations as (A_x, -A_y). Averaged, a complex
 !                  pair is the rms envelope B_c of one Cartesian component,
-!                  A_c = sqrt(2) Re[B_c exp(-i h z2/2rho)], so there is one
-!                  component per linear axis and harmonic band.
-!   fieldCompHarmonic  one entry per component: the harmonic h whose carrier
-!                  exp(-i h z2/2rho) that component is an envelope about, so
-!                  its carrier wavenumber is h * kz2Carrier. Averaged, the
+!                  A_c = sqrt(2) Re[B_c exp(-i f z2/2rho)] for a band of
+!                  carrier frequency f, so there is one component per linear
+!                  axis and band.
+!   fieldCompHarmonic  one entry per component: the harmonic h the component's
+!                  band couples through (band%harm). Every band sits on its
+!                  harmonic for now, f = h, so this is also the carrier
+!                  frequency: the component is an envelope about
+!                  exp(-i h z2/2rho), carrier wavenumber h * kz2Carrier, and
+!                  the fieldCompMeaning string says h. A band off its harmonic
+!                  needs f recorded per component as well, and the string
+!                  changed with it (UKFELs/Puffin#155, step A3). Averaged, the
 !                  components come in (x, y) pairs, fundamental first:
 !                  1, 1, then 3, 3 and so on for each band avgHarmonics asked
 !                  for. Unaveraged the one entry is 0, a resolved field with
@@ -586,9 +596,9 @@ contains
 
     call addH5IntegerAttribute(dset_id, "nFieldComp", ctx%field%nComp, aspace_id)
 
-    if (ctx%flags%period_averaged .and. allocated(ctx%field%bandHarm)) then
+    if (ctx%flags%period_averaged .and. allocated(ctx%field%band)) then
       call addH5IntegerArrayAttribute(dset_id, "fieldCompHarmonic", &
-                                      [(ctx%field%bandHarm((ic + 1_ip) / 2_ip), &
+                                      [(ctx%field%band((ic + 1_ip) / 2_ip)%harm, &
                                         ic = 1_ip, ctx%field%nComp)])
     else
       call addH5IntegerArrayAttribute(dset_id, "fieldCompHarmonic", &

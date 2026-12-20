@@ -116,7 +116,8 @@
 !> band's source and its share of dGamma/dz, energy is conserved summed over
 !> every component, and |A_perp|^2 averages to the sum of |B|^2 over all of
 !> them.  Each band diffracts at its own physical wavenumber, its envelope's
-!> kz2 less h/2rho (getAvgCarrierKz2).
+!> kz2 less f/2rho, f = band%freq (getAvgCarrierKz2).  Here f = h, the case
+!> derived above; the drive phase below is still h theta.
 !>
 !> The mesh is shared, so every band has the same envelope band in absolute
 !> frequency, h +- 1/(2 lambdarPerCell) in units of the resonant frequency.
@@ -132,7 +133,7 @@ module averaging
 
 use puffin_kinds, only: WP, IP
 use puffin_constants, only: pi
-use GlobalTypes, only: tUndulator, tFELFrame
+use GlobalTypes, only: tAvgBand, tUndulator, tFELFrame
 use wigglerVar, only: getAlpha
 
 implicit none (type, external)
@@ -375,18 +376,18 @@ contains
 !> over private scalars, as getP2 is.  A helical undulator has xi = 0, both
 !> Bessel factors 1, and skips the Bessel functions.
 !>
-!> With bandHarm (the field's bandHarm), band b >= 2 fills columns 2b-1 and 2b
-!> the same way for its harmonic h, with theta -> h theta and avgJJh's Bessel
+!> With band (the field's band), band b >= 2 fills columns 2b-1 and 2b the
+!> same way for its harmonic h, with theta -> h theta and avgJJh's Bessel
 !> factors.  Without it, or with the fundamental alone, only columns 1 and 2
 !> are touched.
 
-  subroutine getResonantMomentum(sZ, sz2, sgam, sp2, eta, rho, cpl, sprRes, spiRes, bandHarm)
+  subroutine getResonantMomentum(sZ, sz2, sgam, sp2, eta, rho, cpl, sprRes, spiRes, band)
 
     real(kind=wp), intent(in) :: sZ, eta, rho
     real(kind=wp), contiguous, intent(in) :: sz2(:), sgam(:), sp2(:)
     type(tAvgCoupling), intent(in) :: cpl
     real(kind=wp), contiguous, intent(out) :: sprRes(:,:), spiRes(:,:)
-    integer(kind=ip), intent(in), optional :: bandHarm(:)
+    type(tAvgBand), intent(in), optional :: band(:)
 
     integer :: i, ib, nBand
     real(kind=wp) :: inv2rho, theta, cth, sth, jjX, jjY, magX, magY, hth
@@ -427,7 +428,7 @@ contains
     end if
 
     nBand = 1
-    if (present(bandHarm)) nBand = size(bandHarm)
+    if (present(band)) nBand = size(band)
 
     if (nBand > 1) then
 
@@ -435,10 +436,13 @@ contains
       do i = 1, size(sz2)
         theta = (sZ - sz2(i)) * inv2rho
         do ib = 2, nBand
-          hth = real(bandHarm(ib), kind=wp) * theta
+!         The drive phase is harm * theta, the band's carrier only while
+!         freq = harm, as getAvgBands sets it.  A band off its harmonic needs
+!         its phase built from freq (UKFELs/Puffin#155, step A3).
+          hth = real(band(ib)%harm, kind=wp) * theta
           cth = cos(hth)
           sth = sin(hth)
-          call avgJJh(cpl, bandHarm(ib), sp2(i), eta, sgam(i), jjX, jjY)
+          call avgJJh(cpl, band(ib)%harm, sp2(i), eta, sgam(i), jjX, jjY)
           magX = cpl%ampX * jjX
           magY = cpl%ampY * jjY
           sprRes(i,2*ib-1) = -magX * cth
@@ -592,31 +596,31 @@ contains
 
 
 !> Offset from the stored envelope's z2 wavenumber to the physical one, for
-!> the band at harmonic h (1 for the fundamental).  The field is
-!> A_c = sqrt(2) Re[B_c exp(-i h z2 / 2rho)], so an envelope Fourier mode at
-!> kz2 is physically at kz2 - h/2rho.  Diffraction, and the absorbing
-!> boundary, are frequency dependent and must use the physical wavenumber;
-!> the envelope's own kz2 = 0 mode is the carrier.  Not applied outside
-!> averaged mode, where the mesh already resolves the carrier.
+!> the band whose carrier is at freq, in units of the resonant frequency (1 for
+!> the fundamental).  The field is A_c = sqrt(2) Re[B_c exp(-i freq z2 / 2rho)],
+!> so an envelope Fourier mode at kz2 is physically at kz2 - freq/2rho.
+!> Diffraction, and the absorbing boundary, are frequency dependent and must use
+!> the physical wavenumber; the envelope's own kz2 = 0 mode is the carrier.  Not
+!> applied outside averaged mode, where the mesh already resolves the carrier.
 
-  real(kind=wp) function getAvgCarrierKz2(rho, h)
+  real(kind=wp) function getAvgCarrierKz2(rho, freq)
 
-    real(kind=wp), intent(in) :: rho
-    integer(kind=ip), intent(in) :: h
+    real(kind=wp), intent(in) :: rho, freq
 
-    getAvgCarrierKz2 = -real(h, kind=wp) / (2.0_wp * rho)
+    getAvgCarrierKz2 = -freq / (2.0_wp * rho)
 
   end function getAvgCarrierKz2
 
 
-!> The harmonic of each averaged-mode field band, from the avgHarmonics input:
-!> the fundamental first, then the nonzero entries in ascending order.
+!> The averaged-mode field bands, from the avgHarmonics input: the fundamental
+!> first, then the nonzero entries in ascending order, each with its carrier
+!> exactly on its harmonic.
 !> chkAveraged has already rejected anything but distinct odd harmonics >= 3.
 
-  subroutine getAvgBands(harmIn, bandHarm)
+  subroutine getAvgBands(harmIn, band)
 
     integer(kind=ip), intent(in) :: harmIn(:)
-    integer(kind=ip), allocatable, intent(out) :: bandHarm(:)
+    type(tAvgBand), allocatable, intent(out) :: band(:)
 
     integer(kind=ip), allocatable :: extra(:)
     integer(kind=ip) :: t
@@ -637,9 +641,10 @@ contains
       extra(j+1) = t
     end do
 
-    allocate(bandHarm(size(extra) + 1))
-    bandHarm(1) = 1_ip
-    bandHarm(2:) = extra
+    allocate(band(size(extra) + 1))
+    band(1)%harm = 1_ip
+    band(2:)%harm = extra
+    band%freq = real(band%harm, kind=wp)
 
   end subroutine getAvgBands
 

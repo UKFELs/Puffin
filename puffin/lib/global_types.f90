@@ -20,7 +20,7 @@ use puffin_constants, only: iDiffraction_CG, iX_CG, iZ2_CG, iY_CG
 implicit none (type, external)
 private
 
-public :: iDiffraction_CG, iX_CG, iY_CG, iZ2_CG, tElectronCloud, tFELFrame, tFieldMesh, &
+public :: iDiffraction_CG, iX_CG, iY_CG, iZ2_CG, tAvgBand, tElectronCloud, tFELFrame, tFieldMesh, &
            tFieldValues, tIntegrationState, tLatticeElements, tOutputConfig, &
            tRK4Workspace, tSimulationContext, tSimulationFlags, tUndulator
 
@@ -63,6 +63,25 @@ type :: tFieldMesh
 end type tFieldMesh
 
 ! ============================================================================
+! 1a. AVERAGED-MODE BAND - One field band of averaged mode.
+!
+!     freq and harm answer different questions. freq is where the band's
+!     envelope sits: its carrier is exp(-i freq z2/2rho). harm is which
+!     harmonic of the electrons' own resonance drives it, and sets the Bessel
+!     orders of the coupling, so it has to be a whole number.
+!
+!     Every band sits exactly on its harmonic for now, freq = harm, and only
+!     diffraction reads freq (getAvgCarrierKz2). The coupling still builds the
+!     drive phase from harm (getResonantMomentum), and the output records
+!     harm, not freq (fieldCompHarmonic). Both have to move to freq before a
+!     band can sit off its harmonic (UKFELs/Puffin#155, step A3).
+! ============================================================================
+type :: tAvgBand
+    real(kind=wp) :: freq = 1.0_wp      ! carrier frequency / resonant frequency
+    integer(kind=ip) :: harm = 1_ip     ! harmonic coupled through
+end type tAvgBand
+
+! ============================================================================
 ! 1b. FIELD VALUES TYPE - The field data itself, and the decomposition that
 !     gives it meaning.
 !
@@ -86,7 +105,7 @@ type :: tFieldValues
     ! pair is one envelope of one polarisation state, so polarisation needs a
     ! component per linear axis: nComp = 2, component 1 = x, component 2 = y.
     ! Averaged mode can also carry odd harmonics, one more (x, y) pair each -
-    ! see bandHarm. Set once at setup; every allocation below uses it.
+    ! see band. Set once at setup; every allocation below uses it.
     integer(kind=ip) :: nComp = 1_ip
 
     ! How many of those components are independently driven - integrated with
@@ -98,13 +117,13 @@ type :: tFieldValues
     ! nEnv - see gPowerP.
     integer(kind=ip) :: nEnv = 1_ip
 
-    ! Averaged mode only: the harmonic h carried by each band. Band b is the
-    ! Cartesian pair at components 2b-1 (x) and 2b (y), held as envelopes about
-    ! the carrier exp(-i h z2/2rho). Band 1 is the fundamental, h = 1; the rest
+    ! Averaged mode only: the bands carried. Band b is the Cartesian pair at
+    ! components 2b-1 (x) and 2b (y), held as envelopes about the carrier
+    ! exp(-i f z2/2rho), f = band(b)%freq. Band 1 is the fundamental; the rest
     ! are the odd harmonics asked for with avgHarmonics, in ascending order, so
-    ! nComp = 2*size(bandHarm). Unallocated unaveraged, where the one resolved
+    ! nComp = 2*size(band). Unallocated unaveraged, where the one resolved
     ! component holds every frequency the mesh can.
-    integer(kind=ip), allocatable :: bandHarm(:)
+    type(tAvgBand), allocatable :: band(:)
 
     ! --- Active slab: the region this rank integrates ---------------------
     ! Indexed (node, component). Node extent tllen*ntrnds_G, where
