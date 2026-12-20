@@ -40,6 +40,9 @@ public :: fftw_alloc_complex, FFTW_BACKWARD, fftw_destroy_plan, FFTW_ESTIMATE, F
 !                         after the tranform.
 ! total_local_size - The total number of elements(nodes) the local processor needs
 !                    allocated to it.
+! qMeasure - Plan with FFTW_MEASURE (.true.) or FFTW_ESTIMATE, as the input deck
+!            asked. Kept so that plans made after setup (the z2-local diffraction
+!            plans) follow the same choice as the global ones.
 !--------------------------------------------------------------------
 
    type fftwInfoType
@@ -51,6 +54,7 @@ public :: fftw_alloc_complex, FFTW_BACKWARD, fftw_destroy_plan, FFTW_ESTIMATE, F
       integer(kind=ip)     :: loc_z2_start_aft_trans
       integer(kind=ip)     :: total_local_size
       logical              :: qOneD
+      logical              :: qMeasure = .true.
    end type fftwInfoType
 
    type(fftwInfoType) :: tTransInfo_G

@@ -28,6 +28,9 @@
 !> w falls from 1 to 0 over the 2*iDiffHalo nodes centred on each cut, so
 !> iDiffHalo may be at most half the shortest slab.
 !>
+!> Either way a slab plus its two halos may be no longer than the mesh, and
+!> initLocal stops the run if iDiffHalo breaks a limit (see maxDiffHalo).
+!>
 !> diffTransfer is shared with the global path, so the global and local runs
 !> can be compared like for like.
 
@@ -50,15 +53,33 @@ private
 
 public :: diffTransfer, filterCutoff, LocalDiffraction, applySmoothSlice
 
+! Exposed for the unit tests (testLocalDiff.pf): the halo bookkeeping and the
+! blend weights, which are pure and need no MPI or field mesh.
+
+public :: tRun, haloRuns, blendWeight, niceLength, maxDiffHalo
+
 
 !> One contiguous run of z2 slices that one rank sends to another to fill
 !> part of the receiver's halo. e0 is its first position in the receiver's
 !> extended block, g0 the global z2 index of that slice (both 0-based).
+!> id is the run's 1-based place in the receiver's list, and is the MPI tag
+!> both ways: unique for each receiver, so for each sender-receiver pair, and
+!> small (at most the length of the list) whatever the size of the slab -
+!> unlike e0, which could pass MPI_TAG_UB (only 32767 is guaranteed).
 
 type tRun
   integer(kind=ip) :: e0 = 0, g0 = 0, n = 0
-  integer :: owner = 0, dest = 0
+  integer :: owner = 0, dest = 0, id = 0
 end type tRun
+
+! pi to full working precision. The shared `pi` (puffin_constants) is written
+! as a default-real literal and so is only good to ~4e-8. Here it would break
+! sum w**2 = 1 for the blend weights by that much (each step then amplifies a
+! little), and put the local kz2 grid off the global one, which GetKValues
+! builds with 4 atan(1). The shared value is kept where this module has to
+! match multiplyexp: the filter cutoff and the Nyquist wavenumber.
+
+real(kind=wp), parameter :: piWP = 4.0_wp * atan(1.0_wp)
 
 type tBuf
   complex(C_DOUBLE_COMPLEX), allocatable :: a(:,:,:)
@@ -319,26 +340,33 @@ end function ownerOf
 
 
 !> Halo runs of receiver p: walk its halo positions, starting a new run
-!> wherever the owner changes or the global index jumps (the wrap).
+!> wherever the owner changes or the global index jumps (the wrap). w is the
+!> halo width and nG the number of distinct z2 nodes the halo wraps round.
 
-subroutine haloRuns(p, starts, counts, runs)
+pure subroutine haloRuns(p, starts, counts, w, nG, runs)
 
   integer, intent(in) :: p, starts(0:), counts(0:)
+  integer(kind=ip), intent(in) :: w, nG
   type(tRun), allocatable, intent(out) :: runs(:)
 
-  type(tRun) :: tmp(4 * size(starts) + 8)
+  type(tRun), allocatable :: tmp(:)
   integer(kind=ip) :: e, g, ne, nr
   integer :: o
   logical :: halo, extend
 
   allocate(runs(0))
   if (counts(p) == 0) return
-  ne = niceLength(int(counts(p), ip) + 2_ip * wL)
+  ne = niceLength(int(counts(p), ip) + 2_ip * w)
+
+! Each halo position either extends the run before it or starts a new one, so
+! there are never more runs than positions in the block: tmp cannot overflow.
+
+  allocate(tmp(ne))
   nr = 0
   do e = 0, ne - 1
-    halo = (e < wL) .or. (e >= wL + counts(p))
+    halo = (e < w) .or. (e >= w + counts(p))
     if (.not. halo) cycle
-    g = modulo(int(starts(p), ip) - wL + e, nGlob)
+    g = modulo(int(starts(p), ip) - w + e, nG)
     o = ownerOf(g, starts, counts)
     extend = .false.
     if (nr > 0) extend = (tmp(nr)%owner == o) .and. (tmp(nr)%e0 + tmp(nr)%n == e) &
@@ -347,13 +375,36 @@ subroutine haloRuns(p, starts, counts, runs)
       tmp(nr)%n = tmp(nr)%n + 1
     else
       nr = nr + 1
-      if (nr > size(tmp)) error stop "LocalDiff: too many halo runs"
-      tmp(nr) = tRun(e0=e, g0=g, n=1, owner=o, dest=p)
+      tmp(nr) = tRun(e0=e, g0=g, n=1, owner=o, dest=p, id=int(nr))
     end if
   end do
   runs = tmp(1:nr)
 
 end subroutine haloRuns
+
+
+!> Widest halo iDiffHalo may be for this z2 decomposition: slab sizes counts
+!> (zeros allowed), nG distinct z2 nodes, slabs blended (qBlend) or cut.
+!>
+!> - Every slab plus its two halos must fit in the mesh: 2w <= nG - (largest
+!>   slab). At equality the block is exactly one mesh period and the local
+!>   transform is a cyclic shift of the global one; beyond it the block holds
+!>   some nodes twice and costs more than the global transform it replaces.
+!> - Blended slabs also need 2w <= the shortest slab, so that a slab's two
+!>   fades do not overlap and sum w**2 = 1 holds at every node.
+!>
+!> Depends on the rank count, since the slab sizes do.
+
+pure integer(kind=ip) function maxDiffHalo(counts, nG, qBlend)
+
+  integer, intent(in) :: counts(0:)
+  integer(kind=ip), intent(in) :: nG
+  logical, intent(in) :: qBlend
+
+  maxDiffHalo = (nG - int(maxval(counts), ip)) / 2_ip
+  if (qBlend) maxDiffHalo = min(maxDiffHalo, int(minval(counts, mask=counts > 0), ip) / 2_ip)
+
+end function maxDiffHalo
 
 
 !> Blending weight at position e (0-based) of an extended block whose slab has
@@ -379,7 +430,7 @@ contains
 
   pure real(kind=wp) function fade(t)
     real(kind=wp), intent(in) :: t
-    fade = sin(0.5_wp * pi * sin(0.5_wp * pi * t)**2)
+    fade = sin(0.5_wp * piWP * sin(0.5_wp * piWP * t)**2)
   end function fade
 
 end function blendWeight
@@ -392,7 +443,7 @@ subroutine initLocal(qMeasure)
   integer, allocatable :: starts(:), counts(:)
   type(tRun), allocatable :: runs(:)
   integer :: p, me, nproc, ierr, i, flag, mine(2)
-  integer(kind=ip) :: maxk, m
+  integer(kind=ip) :: maxk, m, wMax
   real(kind=wp) :: Lext
 
   me = tProcInfo_G%rank
@@ -409,15 +460,30 @@ subroutine initLocal(qMeasure)
   call MPI_ALLGATHER(mine(1), 1, MPI_INTEGER, starts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
   call MPI_ALLGATHER(mine(2), 1, MPI_INTEGER, counts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
 
-  if (qDiffBlend) then
-    if (2_ip * wL > minval(counts, mask=counts > 0)) then
-      error stop "LocalDiff: qDiffBlend needs iDiffHalo <= half the shortest z2 slab"
+!     Reject a halo too wide for this decomposition (see maxDiffHalo). Every
+!     rank has the same counts, so every rank stops here together.
+
+  wMax = maxDiffHalo(counts, nGlob, qDiffBlend)
+  if (wL > wMax) then
+    if (tProcInfo_G%qroot) then
+      print "(a,i0,a)", " ERROR: iDiffHalo = ", wL, " is too wide for qDiffLocal on this z2 mesh."
+      print "(a,i0,a,i0,a,i0,a)", "   The mesh has ", nGlob, " distinct z2 nodes over ", &
+            count(counts > 0), " ranks; the largest slab is ", maxval(counts), " nodes."
+      if (qDiffBlend .and. 2_ip * wL > minval(counts, mask=counts > 0)) then
+        print "(a,i0,a)", "   qDiffBlend needs 2 * iDiffHalo <= the shortest slab (", &
+              minval(counts, mask=counts > 0), " nodes)."
+      end if
+      if (2_ip * wL + maxval(counts) > nGlob) then
+        print "(a)", "   A slab plus its two halos must not be longer than the mesh."
+      end if
+      print "(a,i0,a)", "   Use iDiffHalo <= ", wMax, " at this rank count."
     end if
+    error stop "LocalDiff: iDiffHalo too wide"
   end if
 
   allocate(sends(0), recvs(0), selfs(0))
   do p = 0, nproc - 1
-    call haloRuns(p, starts, counts, runs)
+    call haloRuns(p, starts, counts, wL, nGlob, runs)
     do i = 1, size(runs)
       if (runs(i)%owner == me .and. p == me) then
         selfs = [selfs, runs(i)]
@@ -456,9 +522,9 @@ subroutine initLocal(qMeasure)
     maxk = ceiling(real(nExt, kind=wp) / 2.0_wp)
     do m = 0, nExt - 1
       if (m >= maxk) then
-        kz2Ext(m) = 2.0_wp * pi * real(m - nExt, kind=wp) / Lext
+        kz2Ext(m) = 2.0_wp * piWP * real(m - nExt, kind=wp) / Lext
       else
-        kz2Ext(m) = 2.0_wp * pi * real(m, kind=wp) / Lext
+        kz2Ext(m) = 2.0_wp * piWP * real(m, kind=wp) / Lext
       end if
     end do
     do i = 1, NY_G
@@ -496,7 +562,7 @@ subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
     l0 = sends(i)%g0 - myStart
     sbuf(i)%a(:, :, :) = Afftw(:, :, l0+1:l0+sends(i)%n)
     cnt = 2 * int(size(sbuf(i)%a))
-    call MPI_ISSEND(sbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, sends(i)%dest, int(sends(i)%e0), &
+    call MPI_ISSEND(sbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, sends(i)%dest, sends(i)%id, &
                     tProcInfo_G%comm, sreq(i), ierr)
   end do
 
@@ -512,7 +578,7 @@ subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
     do i = 1, size(recvs)
       cnt = 2 * NX_G * NY_G * int(recvs(i)%n)
       call MPI_RECV(Aext(:, :, recvs(i)%e0+1:recvs(i)%e0+recvs(i)%n), cnt, MPI_DOUBLE_PRECISION, &
-                    recvs(i)%owner, int(recvs(i)%e0), tProcInfo_G%comm, stat, ierr)
+                    recvs(i)%owner, recvs(i)%id, tProcInfo_G%comm, stat, ierr)
     end do
   end if
 
@@ -566,7 +632,7 @@ subroutine returnOverlaps()
   do i = 1, size(recvs)
     rbuf(i)%a(:, :, :) = Aext(:, :, recvs(i)%e0+1:recvs(i)%e0+recvs(i)%n)
     cnt = 2 * int(size(rbuf(i)%a))
-    call MPI_ISSEND(rbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, recvs(i)%owner, int(recvs(i)%e0), &
+    call MPI_ISSEND(rbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, recvs(i)%owner, recvs(i)%id, &
                     tProcInfo_G%comm, rreq(i), ierr)
   end do
 
@@ -580,7 +646,7 @@ subroutine returnOverlaps()
   do i = 1, size(sends)
     l0 = sends(i)%g0 - myStart
     cnt = 2 * int(size(sbuf(i)%a))
-    call MPI_RECV(sbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, sends(i)%dest, int(sends(i)%e0), &
+    call MPI_RECV(sbuf(i)%a, cnt, MPI_DOUBLE_PRECISION, sends(i)%dest, sends(i)%id, &
                   tProcInfo_G%comm, stat, ierr)
     Afftw(:, :, l0+1:l0+sends(i)%n) = Afftw(:, :, l0+1:l0+sends(i)%n) + sbuf(i)%a
   end do

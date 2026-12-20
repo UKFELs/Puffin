@@ -160,6 +160,8 @@ subroutine getTransformPlans_MultiD(sizes,nDims,qMeasure,qOK)
 !      Get the local sizes for the distribution of the transform data.
 
 
+  tTransInfo_G%qMeasure = qMeasure
+
   alloc_local = fftw_mpi_local_size_3d(N, M, L, &
                                     tProcInfo_G%comm, &
                                     local_N, local_j_offset)

@@ -21,7 +21,7 @@ use masks, only: getmask, getz2mask
 use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, &
   sLengthOfElmZ2_G, seedend, kx_G, ky_G, kz2_loc_G, sBeta_G, sfilt, fieldMesh, iPeriodic, &
   sperwaves_G, sElZ2_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, &
-  qSmoothFilter, qDiffLocal, sFiltDamp
+  qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp
 use LocalDiff, only: applySmoothSlice, LocalDiffraction
 use puffin_fftwInfo, only: fftw_alloc_complex, fftw_free
 use IO, only: tErrorLog_G, log_error
@@ -313,7 +313,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
   integer(kind=ip) :: ntrh, ix, iy, iz
   real(kind=wp) :: kz2Carrier, kRef, rate
   logical :: qOKL, qLocal, qAbsRS
-  logical, save :: qToldGlobal = .false.
+  logical, save :: qToldFlags = .false.
 
 !                      Begin
 
@@ -385,15 +385,17 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
   qLocal = qDiffLocal .and. (tProcInfo_G%size > 1)
   qAbsRS = qAbsorbRealSpace .or. qDiffLocal
 
-  if (qDiffLocal .and. (.not. qLocal) .and. (.not. qToldGlobal)) then
-    if (tProcInfo_G%qroot) print "(a)", &
-      " qDiffLocal: one rank, so using global diffraction with the real-space absorber"
-    qToldGlobal = .true.
+!     Say once, at the first step, which of the prototype options are not
+!     doing what the deck asked, or are running outside where they are exact.
+
+  if (.not. qToldFlags) then
+    if (tProcInfo_G%qroot) call reportDiffFlags(qLocal, qAbsRS)
+    qToldFlags = .true.
   end if
 
   if (qLocal) then
 
-    call LocalDiffraction(h, kz2Carrier, rate, qSmoothFilter, qFilter, .true.)
+    call LocalDiffraction(h, kz2Carrier, rate, qSmoothFilter, qFilter, tTransInfo_G%qMeasure)
 
     call Get_time(tr_time_e)
     if ((tProcInfo_G%qroot) .and. (ioutInfo_G > 2)) then
@@ -514,6 +516,41 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, iHarm, ctx, qOK)
 2000 CONTINUE
 
 END SUBROUTINE DiffractionStep
+
+!***********************************************************
+
+
+!> Root-rank notes on the prototype diffraction options, printed once: the
+!> combinations where a flag the deck set is overridden, or where the z2-local
+!> split runs with the hard high-pass cut it is not exact for.
+!> @param[in] qLocal z2-local diffraction is in use (qDiffLocal on > 1 rank)
+!> @param[in] qAbsRS the real-space boundary absorber is in use
+
+subroutine reportDiffFlags(qLocal, qAbsRS)
+
+  implicit none (type, external)
+
+  logical, intent(in) :: qLocal, qAbsRS
+
+  if (qDiffLocal .and. (.not. qLocal)) print "(a)", &
+    " qDiffLocal: one rank, so using global diffraction with the real-space absorber"
+
+  if (qLocal .and. (.not. qSmoothFilter)) then
+    print "(a)", " WARNING: qDiffLocal with the hard high-pass cut (qSmoothFilter = .false.)."
+    print "(a)", "   That cut's z2 kernel falls off only as 1/distance, so the halo loses"
+    print "(a)", "   its tail and the local result differs from the global one."
+    if (.not. qDiffBlend) print "(a)", &
+      "   Without qDiffBlend the loss also makes every step slightly amplifying."
+    print "(a)", "   Set qSmoothFilter = .true. for a split that converges with the halo."
+  end if
+
+  if (qAbsorbFused .and. qAbsRS) print "(a)", &
+    " qAbsorbFused: ignored, as qAbsorbRealSpace or qDiffLocal selects the real-space absorber"
+
+  if (qDiffBlend .and. (.not. qLocal)) print "(a)", &
+    " qDiffBlend: ignored, as it needs z2-local diffraction (qDiffLocal on more than one rank)"
+
+end subroutine reportDiffFlags
 
 !***********************************************************
 
