@@ -1,0 +1,11 @@
+&NBLIST
+nbeams = 1
+dtype = 'dist'
+/
+
+&BDLIST
+dist_f(1) = 'inputs/dist_si/si_dist.dist'
+nseqparts = 19
+TrLdMeth = 0
+inmps1DGam(1) = 19
+/
