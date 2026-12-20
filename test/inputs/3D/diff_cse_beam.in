@@ -1,0 +1,29 @@
+! PUFFIN BEAM FILE
+!
+! Short-bunch CSE beam for the diff_* decks: shcse_big_beam.in shortened to a
+! 0.1 sigma, 0.6 long (+-3 sigma) bunch, with far fewer macroparticles. TrLdMeth = 2
+! loads nseqparts particles per z2 slice (default 1000 in 3D), so the beam is
+! 200 x 40 = 8000 macroparticles, which keeps the goldens small. Generated
+! with iRandSeed in the deck, so it is the same on every run at a fixed rank
+! count (the e2e tests run at 2).
+
+&NBLIST
+nbeams = 1
+dtype = 'simple'
+/
+
+&BLIST
+sSigmaE =1.0, 1.0, 0.1, 1.0, 1.0, 0.001
+sLenE = 1E-6, 1E-6, 0.6, 1E-6, 1E-6, 0.006
+iNumMPs = 7, 7, 200, 7, 7, 7
+nseqparts = 40
+emitx = 1.0
+emity = 1.0
+sQe = 3.5908E-11
+bcenter = 0.0
+gammaf = 1.0
+qRndEj_G = .false.
+sSigEj_G = 0.06
+qMatched_A = .true.
+TrLdMeth = 2
+/

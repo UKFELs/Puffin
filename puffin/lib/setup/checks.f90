@@ -18,7 +18,8 @@ use puffin_constants, only: pi, iX_CG, iY_CG, iZ2_CG, iPX_CG, iPY_CG, iGam_CG, &
   iDiffraction_CG, iFocussing_CG, iOneD_CG, iResume_CG
 use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, nSteps, &
                    qAveraged_G, sLambdarPerCell_G, iInputType_G, iReadH5_G, iReadMASP_G, &
-                   iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G
+                   iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
+                   qSmoothFilter, sperwaves_G
 use puffin_mpiInfo, only: tProcInfo_G
 use particleFunctions, only: iTopHatDistribution_CG, gaussian
 use grids, only: getinttypes
@@ -30,7 +31,8 @@ use averaging, only: getAvgUndAmps, getAvgPolarisation, getAvgResonanceShift
 implicit none (type, external)
 private
 
-public :: checkparameters, chkAveraged, chkAvgLattice, getAvgBandGap
+public :: checkparameters, chkAveraged, chkAvgLattice, getAvgBandGap, chkSmoothFilter, &
+          noDiffFilterCutoff
 
 
 contains
@@ -182,6 +184,75 @@ end subroutine CheckParameters
 !end subroutine calcCharge
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+
+!> Reject the smooth diffraction filter (qSmoothFilter) where there is no
+!> filter cutoff for it to smooth. multiplyexp sets the cutoff to zero on a
+!> periodic mesh of at most ~1 wave (sperwaves <= 1.1), and sFiltFrac <= 0
+!> asks for none. The smooth filter is an erf window centred on the cutoff,
+!> with the low band below it damped at a rate; at zero cutoff there is no
+!> window and no low band, so its damping is off, and the zero-frequency field
+!> the hard filter removes every step is left to build up (2.9x the field
+!> energy on the CLARA single-slice deck). Rather than run a setup that cannot
+!> mean what it says, stop before any work is done. Only a 3D run with
+!> diffraction uses the filter.
+!> @param[in] sFiltFrac High-pass cutoff, in units of the resonant frequency
+!> @param[in] qOneD 1D run
+!> @param[in] qDiffraction Diffraction on
+!> @param[out] qOK False if the input is rejected
+
+subroutine chkSmoothFilter(sFiltFrac, qOneD, qDiffraction, qOK)
+
+  real(kind=wp), intent(in) :: sFiltFrac
+  logical, intent(in) :: qOneD, qDiffraction
+  logical, intent(out) :: qOK
+
+  logical :: qNoCutoffMesh
+
+  qOK = .true.
+  if (.not. qSmoothFilter) return
+  if (qOneD .or. (.not. qDiffraction)) return
+  if (.not. noDiffFilterCutoff(fieldMesh == iPeriodic, sperwaves_G, sFiltFrac)) return
+
+  qNoCutoffMesh = (fieldMesh == iPeriodic) .and. (sperwaves_G <= 1.1_wp)
+
+  qOK = .false.
+
+  if (tProcInfo_G%qRoot) then
+    print "(a)", " ERROR: qSmoothFilter needs a diffraction filter cutoff, and this run has none:"
+    if (qNoCutoffMesh) then
+      print "(a,f0.3,a)", "   the periodic field mesh holds only ", sperwaves_G, &
+            " waves (sperwaves <= 1.1), which turns the cutoff off."
+    else
+      print "(a)", "   sFiltFrac <= 0 asks for no cutoff."
+    end if
+    print "(a)", "   The smooth filter is a roll-off around the cutoff. With no cutoff there"
+    print "(a)", "   is nothing to roll off, and the zero-frequency field the hard filter"
+    print "(a)", "   removes is kept instead, so the result is not meaningful."
+    print "(a)", "   For this setup use the hard filter: set qSmoothFilter = .false.."
+  end if
+
+  call log_error("qSmoothFilter needs a nonzero diffraction filter cutoff; this run "// &
+                 "has none (periodic mesh with sperwaves <= 1.1, or sFiltFrac <= 0). "// &
+                 "Use the hard filter: set qSmoothFilter = .false..", tErrorLog_G)
+
+end subroutine chkSmoothFilter
+
+
+!> True where the diffraction high-pass filter has no cutoff: the rule
+!> multiplyexp applies (a periodic mesh of at most ~1 wave), or sFiltFrac <= 0.
+!> @param[in] qPeriodic Periodic field mesh
+!> @param[in] sperwaves Waves the periodic mesh holds
+!> @param[in] sFiltFrac High-pass cutoff, in units of the resonant frequency
+
+pure logical function noDiffFilterCutoff(qPeriodic, sperwaves, sFiltFrac)
+
+  logical, intent(in) :: qPeriodic
+  real(kind=wp), intent(in) :: sperwaves, sFiltFrac
+
+  noDiffFilterCutoff = (qPeriodic .and. (sperwaves <= 1.1_wp)) .or. (sFiltFrac <= 0.0_wp)
+
+end function noDiffFilterCutoff
 
 
 subroutine chkFldBnds(qF, qR, sig, sigEj, cen)

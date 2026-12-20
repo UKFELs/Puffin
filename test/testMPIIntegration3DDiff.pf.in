@@ -1,0 +1,149 @@
+!> End-to-end tests for the prototype 3D diffraction options (UKFELs/Puffin#161).
+!!
+!! Each case is a small short-bunch CSE deck (shcse_big.in cut down to a
+!! 41x41x216 temporal mesh, 3 periods, 8000 macroparticles from a fixed
+!! iRandSeed, 2 ranks) with one set of the opt-in diffraction flags turned on.
+!! The mesh is temporal so the filter has a real cutoff and the z2 absorber is
+!! active: the smooth filter is rejected at setup without a cutoff, so the
+!! periodic single-slice CLARA deck cannot be used for it.
+!!
+!!   diff_fused        qAbsorbFused: spectral absorber in the same trip to
+!!                     k-space as diffraction (global transform, hard filter)
+!!   diff_smooth_rs    qSmoothFilter + qAbsorbRealSpace (global transform)
+!!   diff_local_blend  qDiffLocal + qDiffBlend + qSmoothFilter, 4-node halo:
+!!                     z2-local transform, slabs blended, overlaps returned
+!!   diff_local_cut    qDiffLocal + qSmoothFilter, 5-node halo, hard cut
+!!
+!! What is compared, at the final dump: every macroparticle (to 1e-10, as the
+!! other e2e tests) and the integrated power profile 'power' (to 1e-10 of its
+!! peak). The 3D field itself is not stored: a 41x41x216 golden is ~6 MB, and
+!! the power is first order in it (fused against default moves it 1.2e-3),
+!! where the electrons move only ~1e-9 for a 1e-4 field change.
+!!
+!! diff_local_cut has no golden of its own. Its 54-node halo makes each
+!! rank's 108-node slab into a block of exactly one mesh period, so the local transform is a cyclic shift
+!! of the global one, and the run is checked against diff_smooth_rs's golden:
+!! the halo exchange, run bookkeeping and extraction then have to be exactly
+!! right, independently of any stored result. (A shorter halo, or the blend,
+!! is an approximation, so diff_local_blend is a regression golden only.)
+!!
+!! The goldens were generated at 2 ranks on macOS/arm64 with Homebrew
+!! gfortran. To regenerate one, from build/test/:
+!!
+!!   mpiexec -n 2 <build>/puffin/puffin inputs/3D/<case>.in
+!!   cp inputs/3D/<case>_electrons_3.h5  ../../test/expected/3D/<case>_expected_electrons.h5
+!!   cp inputs/3D/<case>_integrated_3.h5 ../../test/expected/3D/<case>_expected_integrated.h5
+!!
+!! then re-run cmake to pick them up, and rebuild.
+!!
+!! This file is a template. test/CMakeLists.txt configures one copy per case,
+!! each built into its own test binary so puffin_main starts from clean
+!! globals. This copy runs @DIFF_CASE@ against the @DIFF_GOLDEN@ golden.
+
+module @DIFF_MODULE@
+
+  use pFUnit
+  use MPI
+  use puffin_kinds
+  use puffin_mod, only: puffin_main
+  use H5in, only: getMacroparticleCount, readH5BeamDataOntoRootProcess, &
+                  getH5DatasetLength1D, readH5Dataset1DOntoRootProcess, getWriteStep
+  use globals
+  use puffin_mpiInfo, only: tProcInfo_G
+  implicit none
+
+  ! Integrated dumps every 30 steps, so index 3 is the full dump at step 90,
+  ! the end of the 3 periods.
+  integer(kind=ip), parameter :: FINAL_INDEX = 3_ip
+  integer(kind=ip), parameter :: FINAL_STEP  = 90_ip
+  real(kind=wp), parameter :: tol = 1e-10_wp
+
+contains
+
+  @mpitest(npes=[2])
+  subroutine testDiffCase(this)
+
+    class(MpiTestMethod), intent(inout) :: this
+
+    character(len=*), parameter :: caseName = '@DIFF_CASE@'
+    character(len=*), parameter :: goldName = '@DIFF_GOLDEN@'
+
+    character(len=1024_ip) :: deck, outBase, step_str, fieldFile, elecFile, intFile, &
+                              expElec, expInt
+    logical :: qOK, file_exists
+    integer(kind=ip) :: nMPs, i, nPow
+    real(kind=wp), allocatable :: sElX(:), sElY(:), sElZ2(:), sElPX(:), sElPY(:), &
+                                  sElGam(:), chi_bar(:)
+    real(kind=wp), allocatable :: eX(:), eY(:), eZ2(:), ePX(:), ePY(:), eGam(:), eChi(:)
+    real(kind=wp), allocatable :: power(:), ePower(:)
+
+    deck = 'inputs/3D/' // caseName // '.in'
+    outBase = 'inputs/3D/' // caseName
+
+    call puffin_main(deck, qOK)
+
+    write(step_str, '(i0)') FINAL_INDEX
+    fieldFile = trim(outBase) // '_aperp_' // trim(step_str) // '.h5'
+    elecFile  = trim(outBase) // '_electrons_' // trim(step_str) // '.h5'
+    intFile   = trim(outBase) // '_integrated_' // trim(step_str) // '.h5'
+    expElec   = 'expected/3D/' // goldName // '_expected_electrons.h5'
+    expInt    = 'expected/3D/' // goldName // '_expected_integrated.h5'
+
+    inquire(file=fieldFile, exist=file_exists)
+    @assertTrue(file_exists)
+    inquire(file=elecFile, exist=file_exists)
+    @assertTrue(file_exists)
+    inquire(file=intFile, exist=file_exists)
+    @assertTrue(file_exists)
+
+    if (tProcInfo_G%qroot) then
+      @assertEqual(FINAL_STEP, getWriteStep(trim(fieldFile)))
+      @assertEqual(FINAL_STEP, getWriteStep(trim(elecFile)))
+      @assertEqual(FINAL_STEP, getWriteStep(trim(intFile)))
+    end if
+
+    ! --- Electrons ---
+
+    nMPs = getMacroparticleCount(trim(elecFile))
+    if (.not. tProcInfo_G%qRoot) nMPs = 0
+
+    allocate(sElX(nMPs), sElY(nMPs), sElZ2(nMPs), sElPX(nMPs), sElPY(nMPs), &
+             sElGam(nMPs), chi_bar(nMPs))
+    allocate(eX(nMPs), eY(nMPs), eZ2(nMPs), ePX(nMPs), ePY(nMPs), eGam(nMPs), eChi(nMPs))
+
+    call readH5BeamDataOntoRootProcess(trim(elecFile), &
+      sElX, sElY, sElZ2, sElPX, sElPY, sElGam, chi_bar, nMPs)
+    call readH5BeamDataOntoRootProcess(trim(expElec), &
+      eX, eY, eZ2, ePX, ePY, eGam, eChi, nMPs)
+
+    ! Macroparticle order can depend on the decomposition, as in the 3D test
+    if (tProcInfo_G%qroot) then
+      do i = 1, nMPs
+        @assertTrue(any(abs(eX   - sElX(i))   <= tol))
+        @assertTrue(any(abs(eY   - sElY(i))   <= tol))
+        @assertTrue(any(abs(eZ2  - sElZ2(i))  <= tol))
+        @assertTrue(any(abs(ePX  - sElPX(i))  <= tol))
+        @assertTrue(any(abs(ePY  - sElPY(i))  <= tol))
+        @assertTrue(any(abs(eGam - sElGam(i)) <= tol))
+      end do
+    end if
+
+    ! --- Integrated power profile, relative to its peak ---
+
+    nPow = getH5DatasetLength1D(trim(intFile), 'power')
+    if (tProcInfo_G%qroot) then
+      @assertEqual(getH5DatasetLength1D(trim(expInt), 'power'), nPow)
+    end if
+
+    allocate(power(nPow), ePower(nPow))
+    call readH5Dataset1DOntoRootProcess(trim(intFile), 'power', power, nPow)
+    call readH5Dataset1DOntoRootProcess(trim(expInt), 'power', ePower, nPow)
+
+    if (tProcInfo_G%qroot) then
+      @assertTrue(maxval(abs(ePower)) > 0.0_wp)
+      @assertEqual(ePower, power, tol * maxval(abs(ePower)))
+    end if
+
+  end subroutine testDiffCase
+
+end module @DIFF_MODULE@

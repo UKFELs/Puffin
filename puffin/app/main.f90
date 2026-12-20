@@ -26,4 +26,9 @@ program puffin
     end if
     call MPI_FINALIZE(error)
 
+!     A failed run (a setup check that rejected the input deck, say) must not
+!     look like a successful one to a batch scheduler or script: exit non-zero.
+
+    if (.not. qOK) error stop 1
+
 end program puffin

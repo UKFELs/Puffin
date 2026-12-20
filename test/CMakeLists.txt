@@ -173,7 +173,7 @@ endif()
 
 add_pfunit_ctest (puffin_basic_tests
   TEST_SOURCES testTests.pf testFFunctions.pf testLatticeElements.pf testAveraging.pf
-               testPower.pf
+               testPower.pf testLocalDiff.pf
   LINK_LIBRARIES puffin_mpi
 )
 
@@ -242,6 +242,49 @@ if (ENABLE_PARALLEL)
 
     add_pfunit_ctest (puffin_e2e_tests_${POL_CASE}
       TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${POL_MODULE}.pf"
+      LINK_LIBRARIES puffin_mpi
+      MAX_PES 2
+    )
+  endforeach()
+
+  # Prototype 3D diffraction options (PR #161) on a small short-bunch CSE deck.
+  # Entries are case|golden: diff_local_cut is checked against the global
+  # diff_smooth_rs golden, which it must reproduce to round-off (see
+  # testMPIIntegration3DDiff.pf.in), so it has no golden of its own.
+  set(PUFFIN_DIFF_CASES
+    "diff_fused|diff_fused"
+    "diff_smooth_rs|diff_smooth_rs"
+    "diff_local_blend|diff_local_blend"
+    "diff_local_cut|diff_smooth_rs"
+  )
+
+  foreach(f diff_cse_beam.in diff_cse_seed.in)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${f}"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${f}" COPYONLY)
+  endforeach()
+
+  foreach(entry IN LISTS PUFFIN_DIFF_CASES)
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 DIFF_CASE)
+    list(GET entry 1 DIFF_GOLDEN)
+    set(DIFF_MODULE "testDiff_${DIFF_CASE}")
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${DIFF_CASE}.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${DIFF_CASE}.in" COPYONLY)
+    foreach(kind electrons integrated)
+      set(_gold "${CMAKE_CURRENT_SOURCE_DIR}/expected/3D/${DIFF_GOLDEN}_expected_${kind}.h5")
+      if(EXISTS "${_gold}")
+        configure_file("${_gold}"
+          "${CMAKE_CURRENT_BINARY_DIR}/expected/3D/${DIFF_GOLDEN}_expected_${kind}.h5"
+          COPYONLY)
+      endif()
+    endforeach()
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegration3DDiff.pf.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/${DIFF_MODULE}.pf" @ONLY)
+
+    add_pfunit_ctest (puffin_e2e_tests_${DIFF_CASE}
+      TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${DIFF_MODULE}.pf"
       LINK_LIBRARIES puffin_mpi
       MAX_PES 2
     )

@@ -128,7 +128,7 @@ contains
 
 2000  continue
 
-      if (tProcInfo_G%qRoot) print*,"Exited successfully"
+      if (tProcInfo_G%qRoot .and. qOK) print*,"Exited successfully"
 
    end subroutine puffin_main
 

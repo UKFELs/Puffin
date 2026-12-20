@@ -30,7 +30,7 @@ module Setup
    use averaging, only: getAvgBands
    use Read_data, only: read_in, filenamenoextension, initializeprocessors, &
      readh5fieldfilesingledump
-   use checks, only: checkparameters, chkAvgLattice
+   use checks, only: checkparameters, chkAvgLattice, chkSmoothFilter
    use ParaField, only: getlocalfieldindices, pupd8
    use write_adapter, only: writeim
    use avwrite, only: initPowerCalc
@@ -57,6 +57,7 @@ contains
         qResume, error, WP, tProcInfo_G, tErrorLog_G, log_error, filenamenoextension, &
         initializeprocessors
       use GlobalTypes, only: tSimulationContext, iX_CG, iY_CG, iZ2_CG, iDiffraction_CG
+      use puffin_constants, only: iOneD_CG
       use AdapterGlobals, only: PopulateFieldMeshFromGlobals, PopulateSimulationFlagsFromGlobals, &
         PopulateOutputConfigFromGlobals, PopulateLatticeElementsFromGlobals, &
         PopulateIntegrationStateFromGlobals, PopulateUndulatorFromGlobals
@@ -225,6 +226,9 @@ contains
          qSwitches,qSimple, sSeedSigma, freqf, &
          SmeanZ2, qFlatTopS, nseeds, qOKL)
 
+      if (.not. qOKL) goto 1000
+
+      call chkSmoothFilter(sFiltFrac, qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
       if (.not. qOKL) goto 1000
 
 !  end if

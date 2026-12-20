@@ -1,0 +1,47 @@
+!!!!!!!!!!!!!!  diff_local_cut: diffraction option test deck  !!!!!!!!!!!!!!
+!!
+!!  shcse_big.in cut down: 41x41x216 temporal mesh, 3 periods, 8000 MPs.
+!!  A temporal mesh, so the diffraction filter has a real cutoff (sFiltFrac
+!!  0.3 of k_r) and the z2 boundary absorber is active. The transverse mesh
+!!  must be wider than the two 16-node absorbing layers (NBX_G, NBY_G), or
+!!  the masks overlap or read out of bounds. 216 = 2^3 3^3 z2 nodes, 108 per
+!!  rank at 2 ranks (see diff_local_cut.in). The mesh must stay longer than
+!!  beam + slippage + 1, or setup lengthens it.
+!!
+!!  z2-local diffraction with a hard cut between slabs, smooth filter,
+!!  real-space absorber (qDiffLocal, qSmoothFilter). 216 z2 nodes, 108 a rank
+!!  at 2 ranks, so a 54-node halo makes each rank's local FFT block exactly
+!!  one mesh period (216 is 7-smooth, so no FFT padding either): the local
+!!  transform is then a cyclic shift of the global one, and this run must
+!!  reproduce diff_smooth_rs (global, same filter and absorber) to round-off.
+!!  testMPIIntegration3DDiff.pf.in checks it against that golden.
+!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+&MDATA
+ qOneD                  = .false.
+ iNumNodesX             = 41
+ iNumNodesY             = 41
+ nodesPerLambdar        = 9
+ sFModelLengthX         = 30.0
+ sFModelLengthY         = 30.0
+ sFModelLengthZ2        = 1.87
+ iRedNodesX             = 11
+ iRedNodesY             = 11
+ zundType               = 'helical'
+ qDiffLocal             = .true.
+ qSmoothFilter          = .true.
+ iDiffHalo              = 54
+ srho                   = 0.00555
+ sgamma_r               = 700.0
+ saw                    = 1.0
+ lambda_w               = 0.025
+ stepsPerPeriod         = 30
+ nPeriods               = 3
+ seed_file              = 'inputs/3D/diff_cse_seed.in'
+ beam_file              = 'inputs/3D/diff_cse_beam.in'
+ iWriteNthSteps         = 90
+ iWriteIntNthSteps      = 30
+ iRandSeed              = 20260810
+ qMeasure               = .false.
+ /
