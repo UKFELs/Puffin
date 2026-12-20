@@ -173,7 +173,7 @@ endif()
 
 add_pfunit_ctest (puffin_basic_tests
   TEST_SOURCES testTests.pf testFFunctions.pf testLatticeElements.pf testAveraging.pf
-               testPower.pf testLocalDiff.pf
+               testPower.pf testLocalDiff.pf testTransBoundary.pf
   LINK_LIBRARIES puffin_mpi
 )
 

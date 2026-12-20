@@ -1,0 +1,201 @@
+!> Unit tests for chkTransBoundary and minTransNodes - see checks.f90.
+!!
+!! The diffraction step absorbs the field in a cos^2 layer nTransBoundNodes_CG
+!! nodes wide at each transverse edge (getMask, masks.f90). The masks are
+!! written for a mesh with room for both layers and a node between them; on a
+!! narrower one they overlap, or index off the mesh, and the setup check
+!! rejects the run. These tests pin
+!!
+!!  - the threshold, 2 nb + 1, and that the check applies it in x and in y
+!!    only to a 3D run with diffraction;
+!!  - that at the threshold and above getMask gives the mask the code assumes:
+!!    mirror symmetric, one at the edges, zero from node nb to nx - nb + 1;
+!!  - that just below it, where the layers overlap but still index inside the
+!!    mesh, it does not - which is why the threshold is where it is.
+!!
+!! A mesh narrower than nb is not passed to getMask here: it reads out of
+!! bounds, which is the bug the check exists to stop.
+!!
+!! No MPI.
+
+module testTransBoundary
+
+  use pFUnit
+  use puffin_kinds
+  use puffin_constants, only: nTransBoundNodes_CG, iX_CG, iY_CG, iZ2_CG
+  use checks, only: chkTransBoundary, minTransNodes
+  use masks, only: getMask
+
+  implicit none
+
+  integer(kind=ip), parameter :: nb = nTransBoundNodes_CG
+
+contains
+
+  @test
+  subroutine testMinTransNodes()
+
+    integer(kind=ip) :: n
+
+    @assertEqual(33_ip, minTransNodes(16_ip))
+
+    do n = 1_ip, 40_ip
+      @assertEqual(2_ip * n + 1_ip, minTransNodes(n))
+    end do
+
+  end subroutine testMinTransNodes
+
+
+  @test
+  subroutine testChkTransBoundary()
+
+    integer(kind=ip) :: nMin, nodes(3)
+    logical :: qOK
+
+    nMin = minTransNodes(nb)
+
+!   At the threshold, and above, a 3D run with diffraction passes
+
+    nodes = [nMin, nMin, 64_ip]
+    call chkTransBoundary(nodes, .false., .true., qOK)
+    @assertTrue(qOK)
+
+    nodes = [85_ip, 85_ip, 21_ip]
+    call chkTransBoundary(nodes, .false., .true., qOK)
+    @assertTrue(qOK)
+
+!   One node short, in x or in y alone, is rejected
+
+    nodes = [nMin - 1_ip, nMin, 64_ip]
+    call chkTransBoundary(nodes, .false., .true., qOK)
+    @assertFalse(qOK)
+
+    nodes = [nMin, nMin - 1_ip, 64_ip]
+    call chkTransBoundary(nodes, .false., .true., qOK)
+    @assertFalse(qOK)
+
+!   ...as are the meshes that found the bug, and a mesh narrower than the
+!   layer itself
+
+    nodes = [21_ip, 21_ip, 64_ip]
+    call chkTransBoundary(nodes, .false., .true., qOK)
+    @assertFalse(qOK)
+
+    nodes = [15_ip, 15_ip, 64_ip]
+    call chkTransBoundary(nodes, .false., .true., qOK)
+    @assertFalse(qOK)
+
+!   The z2 mesh plays no part
+
+    nodes = [nMin, nMin, 2_ip]
+    call chkTransBoundary(nodes, .false., .true., qOK)
+    @assertTrue(qOK)
+
+!   Without diffraction no mask is built, and a 1D run has no transverse mesh
+
+    nodes = [15_ip, 15_ip, 64_ip]
+    call chkTransBoundary(nodes, .false., .false., qOK)
+    @assertTrue(qOK)
+
+    nodes = [1_ip, 1_ip, 64_ip]
+    call chkTransBoundary(nodes, .true., .true., qOK)
+    @assertTrue(qOK)
+
+  end subroutine testChkTransBoundary
+
+
+  !> The x profile of getMask's 2D mask on an nx by nMin mesh, along the
+  !! central row in y, where the y layers are zero and the 2D mask is the x
+  !! mask alone.
+  function xProfile(nx) result(prof)
+
+    integer(kind=ip), intent(in) :: nx
+    real(kind=wp) :: prof(nx)
+
+    integer(kind=ip) :: ny, iyc
+    real(kind=wp), allocatable :: mask(:)
+
+    ny = minTransNodes(nb)
+    iyc = (ny + 1_ip) / 2_ip
+    allocate(mask(nx * ny))
+
+    call getMask(nx, ny, 0.1_wp, 0.1_wp, nb, nb, mask)
+
+    prof = mask((iyc - 1_ip) * nx + 1_ip : iyc * nx)
+
+  end function xProfile
+
+
+  @test
+  subroutine testMaskAtAndAboveThreshold()
+
+    integer(kind=ip), parameter :: nxs(5) = [33_ip, 34_ip, 41_ip, 64_ip, 85_ip]
+    integer(kind=ip) :: k, nx, i
+    real(kind=wp), allocatable :: prof(:)
+
+!   The threshold itself is the first case
+    @assertEqual(33_ip, nxs(1))
+
+    do k = 1, size(nxs)
+
+      nx = nxs(k)
+      prof = xProfile(nx)
+
+!     Full absorption at the edges, none from one layer's end to the other's
+
+      @assertEqual(1.0_wp, prof(1), 1.0e-12_wp)
+      @assertEqual(1.0_wp, prof(nx), 1.0e-12_wp)
+
+      do i = nb, nx - nb + 1_ip
+        @assertEqual(0.0_wp, prof(i), 1.0e-12_wp)
+      end do
+
+!     ...rising monotonically to each edge, the same at both
+
+      do i = 1_ip, nb - 1_ip
+        @assertTrue(prof(i) > prof(i + 1_ip))
+      end do
+
+      do i = 1_ip, nx
+        @assertEqual(prof(i), prof(nx + 1_ip - i), 1.0e-12_wp)
+      end do
+
+    end do
+
+  end subroutine testMaskAtAndAboveThreshold
+
+
+  @test
+  subroutine testMaskBelowThreshold()
+
+    integer(kind=ip) :: nx, i
+    real(kind=wp) :: asym
+    real(kind=wp), allocatable :: prof(:)
+
+!   nb <= nx < 2nb - 1: the layers overlap, the left one overwrites the right
+!   where they do, and the mask is lopsided - it is zero only at node nb, and
+!   jumps from zero straight back up beyond it. The 21-node mesh is one of
+!   those that found the bug.
+
+    do nx = nb, 2_ip * nb - 2_ip
+
+      prof = xProfile(nx)
+
+      @assertEqual(0.0_wp, prof(nb), 1.0e-12_wp)
+
+      asym = 0.0_wp
+      do i = 1_ip, nx
+        asym = max(asym, abs(prof(i) - prof(nx + 1_ip - i)))
+      end do
+      @assertTrue(asym > 1.0e-3_wp)
+
+    end do
+
+    prof = xProfile(21_ip)
+    @assertEqual(0.0_wp, prof(16), 1.0e-12_wp)
+!   Node 17 is the right layer, just past the left one's zero
+    @assertTrue(prof(17) > 0.8_wp)
+
+  end subroutine testMaskBelowThreshold
+
+end module testTransBoundary

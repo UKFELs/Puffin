@@ -1166,7 +1166,7 @@ The full length of the field mesh in the x and y (transverse) dimensions. This m
 
 {\bf iNumNodesX, iNumNodesY}
 
-Number of nodes in the field mesh in the $x$ and $y$ transverse dimensions, respectively. [129,129]
+Number of nodes in the field mesh in the $x$ and $y$ transverse dimensions, respectively. A 3D run with diffraction absorbs the field in a layer 16 nodes wide at each transverse edge, so each must be at least 33, to leave a node between the layers; a narrower mesh is rejected at setup. Leave room inside the layers for the radiation as it diffracts. [129,129]
 
 {\bf iRedNodesX, iRedNodesY}
 

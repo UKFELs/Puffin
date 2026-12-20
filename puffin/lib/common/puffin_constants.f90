@@ -20,7 +20,8 @@ private
 
 public :: c, e_0, iDiffraction_CG, iDump_CG, iElectronFieldCoupling_CG, iElectronsEvolve_CG, &
            iFieldEvolve_CG, iFocussing_CG, iGam_CG, iOneD_CG, ip, iPX_CG, iPY_CG, iResume_CG, &
-           iX_CG, iY_CG, iZ2_CG, m_e, nSpaceDimensions_CG, nSwitches_CG, pi, q_e, wp
+           iX_CG, iY_CG, iZ2_CG, m_e, nSpaceDimensions_CG, nSwitches_CG, nTransBoundNodes_CG, pi, &
+           q_e, wp
 
 
 !============== Define physical constants ===========================
@@ -75,5 +76,12 @@ public :: c, e_0, iDiffraction_CG, iDump_CG, iElectronFieldCoupling_CG, iElectro
       integer(kind=ip), parameter    :: iNoise_CG                 = 9_IP
       integer(kind=ip), parameter    :: iDump_CG                  = 10_IP
       integer(kind=ip), parameter    :: iResume_CG                = 11_IP
+!
+! nTransBoundNodes_CG       - Width, in nodes, of the transverse absorbing
+!                             boundary at each edge of the field mesh in x and
+!                             y (see masks.f90). checks.f90 rejects a 3D mesh
+!                             too narrow to hold one at each edge.
+!
+      integer(kind=ip), parameter    :: nTransBoundNodes_CG       = 16_IP
 
 END MODULE puffin_constants

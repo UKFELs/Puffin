@@ -19,7 +19,7 @@ USE IO, only: tErrorLog_G, log_error
 use ArrayFunctions, only: qEmpty, MPI_INT_HIGH, stopcode
 USE puffin_constants, only: pi, c, e_0, m_e, q_e, iX_CG, iY_CG, iZ2_CG, iPX_CG, iPY_CG, iGam_CG, &
   nSwitches_CG, iFieldEvolve_CG, iElectronsEvolve_CG, iElectronFieldCoupling_CG, iDiffraction_CG, &
-  iFocussing_CG, iOneD_CG, iDump_CG, iResume_CG
+  iFocussing_CG, iOneD_CG, iDump_CG, iResume_CG, nTransBoundNodes_CG
 USE Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, ntrnds_G, ntrndsi_G, nspinDX, &
   nspinDY, sLengthOfElmX_G, sLengthOfElmY_G, sLengthOfElmZ2_G, iRedNodesX_G, iRedNodesY_G, &
   outnodex_G, outnodey_G, iNodesPerElement_G, iNumberNodes_G, sBeta_G, sfilt, fieldMesh, &
@@ -258,8 +258,8 @@ SUBROUTINE passToGlobals(rho, aw, gamr, lam_w, iNN, &
     diffstep = dStepFrac * 4.0_WP * pi * rho
     sBeta_G = sBeta
 
-    NBX_G = 16_IP   ! Nodes used in boundaries
-    NBY_G = 16_IP
+    NBX_G = nTransBoundNodes_CG   ! Nodes used in boundaries
+    NBY_G = nTransBoundNodes_CG
 
     NBZ2_G = 37_IP
 
