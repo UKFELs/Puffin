@@ -47,8 +47,13 @@
 !! platform sensitivity is gone, so the test is back in the suite and the
 !! goldens have been regenerated against the fixed arithmetic.
 !!
-!! The committed goldens were generated on Linux/x86 with conda-forge
-!! gfortran 14.3.0 at 2 ranks. To regenerate them, run from build/test/ so
+!! The committed goldens were generated on macOS/arm64 with Homebrew gfortran
+!! 16 (Release build) at 2 ranks, when pi and the physical constants in
+!! puffin_constants gained their _wp kind suffix. This deck is a saturated
+!! oscillator and amplifies any change in its inputs by roughly 1e5-1e6: that
+!! constants fix (~3e-8 relative in pi) moved its power profile by several
+!! percent, which is why rounding-level platform differences show up here at
+!! ~1e-11 rather than ~1e-15. To regenerate them, run from build/test/ so
 !! the CWD-relative paths in the deck resolve. Note that the beam file is named
 !! osc_taper_beam.h5, not osc_taper_electrons_0.h5 as it was captured -- the
 !! deck's output base is osc_taper, so the latter name would put the step-0
@@ -133,7 +138,11 @@ module testMPIIntegration1DTaper
   ! is 1.01e-11 relative, on power -- a factor of 10 inside this tolerance,
   ! where before the getP2 fix the same quantity sat at 1.28e-9, a factor of
   ! 13 outside it. Varying OpenMP thread count instead moves power by
-  ! 6.3e-15. The margins printed below state each run's own numbers.
+  ! 6.3e-15. Those figures were measured against the earlier Linux/x86
+  ! goldens. Against the current arm64 ones (built with FMA contraction), a
+  ! Debug build without contraction is the reverse proxy: its worst margin is
+  ! 9.7e-12 relative, on power, the same factor of 10. The margins printed
+  ! below state each run's own numbers.
   real(kind=WP), parameter :: INT_REL_TOL = 1.0e-10_WP
 
   character(len=1024_IP) :: test_file_1      = 'inputs/1D/osc_taper.in'

@@ -25,11 +25,11 @@ public :: c, e_0, iDiffraction_CG, iDump_CG, iElectronFieldCoupling_CG, iElectro
 
 !============== Define physical constants ===========================
 
-      real(kind=wp),    parameter :: pi  = 3.14159265358979323846
-      real(kind=wp),    parameter :: c   = 2.99792458e8
-      real(kind=wp),    parameter :: e_0 = 8.854187817e-12
-      real(kind=wp),    parameter :: m_e = 9.1093826e-31
-      real(kind=wp),    parameter :: q_e = 1.60217653e-19
+      real(kind=wp),    parameter :: pi  = 3.14159265358979323846_wp
+      real(kind=wp),    parameter :: c   = 2.99792458e8_wp
+      real(kind=wp),    parameter :: e_0 = 8.854187817e-12_wp
+      real(kind=wp),    parameter :: m_e = 9.1093826e-31_wp
+      real(kind=wp),    parameter :: q_e = 1.60217653e-19_wp
 
       complex(kind=wp), parameter :: ci  = (0.0_WP,1.0_WP)
 !

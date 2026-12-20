@@ -1450,7 +1450,7 @@ REAL(KIND=WP)                  :: fn_val
 
 INTEGER(KIND=IP)           :: j, n
 INTEGER(KIND=IP) , SAVE    :: nk
-REAL(KIND=WP) , PARAMETER  :: pi = 3.14159265
+REAL(KIND=WP) , PARAMETER  :: pi = 3.14159265358979323846_wp
 REAL(KIND=WP) , SAVE       :: p(20), theta(0:20)
 REAL(KIND=WP)              :: sump, r, th, lambda, rlast
 REAL(KIND=WP)         :: dk

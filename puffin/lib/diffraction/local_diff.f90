@@ -72,15 +72,6 @@ type tRun
   integer :: owner = 0, dest = 0, id = 0
 end type tRun
 
-! pi to full working precision. The shared `pi` (puffin_constants) is written
-! as a default-real literal and so is only good to ~4e-8. Here it would break
-! sum w**2 = 1 for the blend weights by that much (each step then amplifies a
-! little), and put the local kz2 grid off the global one, which GetKValues
-! builds with 4 atan(1). The shared value is kept where this module has to
-! match multiplyexp: the filter cutoff and the Nyquist wavenumber.
-
-real(kind=wp), parameter :: piWP = 4.0_wp * atan(1.0_wp)
-
 type tBuf
   complex(C_DOUBLE_COMPLEX), allocatable :: a(:,:,:)
 end type tBuf
@@ -430,7 +421,7 @@ contains
 
   pure real(kind=wp) function fade(t)
     real(kind=wp), intent(in) :: t
-    fade = sin(0.5_wp * piWP * sin(0.5_wp * piWP * t)**2)
+    fade = sin(0.5_wp * pi * sin(0.5_wp * pi * t)**2)
   end function fade
 
 end function blendWeight
@@ -522,9 +513,9 @@ subroutine initLocal(qMeasure)
     maxk = ceiling(real(nExt, kind=wp) / 2.0_wp)
     do m = 0, nExt - 1
       if (m >= maxk) then
-        kz2Ext(m) = 2.0_wp * piWP * real(m - nExt, kind=wp) / Lext
+        kz2Ext(m) = 2.0_wp * pi * real(m - nExt, kind=wp) / Lext
       else
-        kz2Ext(m) = 2.0_wp * piWP * real(m, kind=wp) / Lext
+        kz2Ext(m) = 2.0_wp * pi * real(m, kind=wp) / Lext
       end if
     end do
     do i = 1, NY_G
