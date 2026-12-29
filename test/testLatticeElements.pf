@@ -9,12 +9,84 @@ module testLatticeElements
   use pFUnit
   use puffin_kinds
   use Globals
-  use lattice, only: bModulation, Quad, disperse, driftSection
-  use GlobalTypes, only: tSimulationContext
+  use lattice, only: bModulation, Quad, disperse, driftSection, setupMods, initUndulator, iElmType
+  use GlobalTypes, only: tSimulationContext, tFELFrame, tUndulator
+  use AdapterGlobals, only: PopulateUndulatorFromGlobals
+  use bfields, only: getBFields
+  use averaging, only: tAvgFocusing, getAvgFocusCoef
 
   implicit none
 
+  ! ---------------------------------------------------------------------------
+  ! Helpers: save/restore scalar globals touched by setupMods/initUndulator
+  ! and release all global lattice arrays allocated by setupMods so tests
+  ! leave clean global state even if an assertion fails.
+  ! ---------------------------------------------------------------------------
+  type :: tSavedLatticeGlobals
+    logical :: qOneD, qFocussing, qUndEnds, qMod
+    integer(kind=ip) :: ioutInfo, nSteps_v, modNum_v, numOfUnds_v, &
+                        numOfChics_v, numOfDrifts_v, numOfQuads_v, &
+                        numOfModulations_v
+    real(kind=wp) :: kx_und, ky_und, fx, fy, kBetaXSF, kBetaYSF, &
+                     stepSize, zfs, zfe, totLen
+    character(len=32_ip) :: zUndType_v
+  end type tSavedLatticeGlobals
+
 contains
+
+  subroutine saveLatticeGlobals(s)
+    type(tSavedLatticeGlobals), intent(out) :: s
+    s%qOneD              = qOneD_G
+    s%qFocussing         = qFocussing_G
+    s%qUndEnds           = qUndEnds_G
+    s%qMod               = qMod_G
+    s%ioutInfo           = ioutInfo_G
+    s%nSteps_v           = nSteps
+    s%modNum_v           = modNum
+    s%numOfUnds_v        = numOfUnds
+    s%numOfChics_v       = numOfChics
+    s%numOfDrifts_v      = numOfDrifts
+    s%numOfQuads_v       = numOfQuads
+    s%numOfModulations_v = numOfModulations
+    s%kx_und             = kx_und_G
+    s%ky_und             = ky_und_G
+    s%fx                 = fx_G
+    s%fy                 = fy_G
+    s%kBetaXSF           = sKBetaXSF_G
+    s%kBetaYSF           = sKBetaYSF_G
+    s%stepSize           = sStepSize
+    s%zfs                = sZFS
+    s%zfe                = sZFE
+    s%totLen             = totUndLineLength
+    s%zUndType_v         = zUndType_G
+  end subroutine saveLatticeGlobals
+
+  subroutine restoreLatticeGlobals(s)
+    type(tSavedLatticeGlobals), intent(in) :: s
+    qOneD_G          = s%qOneD
+    qFocussing_G     = s%qFocussing
+    qUndEnds_G       = s%qUndEnds
+    qMod_G           = s%qMod
+    ioutInfo_G       = s%ioutInfo
+    nSteps           = s%nSteps_v
+    modNum           = s%modNum_v
+    numOfUnds        = s%numOfUnds_v
+    numOfChics       = s%numOfChics_v
+    numOfDrifts      = s%numOfDrifts_v
+    numOfQuads       = s%numOfQuads_v
+    numOfModulations = s%numOfModulations_v
+    kx_und_G         = s%kx_und
+    ky_und_G         = s%ky_und
+    fx_G             = s%fx
+    fy_G             = s%fy
+    sKBetaXSF_G      = s%kBetaXSF
+    sKBetaYSF_G      = s%kBetaYSF
+    sStepSize        = s%stepSize
+    sZFS             = s%zfs
+    sZFE             = s%zfe
+    totUndLineLength = s%totLen
+    zUndType_G       = s%zUndType_v
+  end subroutine restoreLatticeGlobals
 
   ! ---------------------------------------------------------------------------
   ! bModulation: gamma_new = gamma_old + A * cos(k * z2)
@@ -182,5 +254,196 @@ contains
     deallocate(ctx%lattice%drift_zbar)
 
   end subroutine testDriftAdvancesZ2
+
+
+  ! ---------------------------------------------------------------------------
+  ! Helper: release all global lattice arrays allocated by setupMods so tests
+  ! leave clean global state.
+  ! ---------------------------------------------------------------------------
+  subroutine cleanupSetupModsArrays()
+    if (allocated(iElmType))     deallocate(iElmType)
+    if (allocated(mf))           deallocate(mf)
+    if (allocated(delmz))        deallocate(delmz)
+    if (allocated(tapers))       deallocate(tapers)
+    if (allocated(nSteps_arr))   deallocate(nSteps_arr)
+    if (allocated(zMod))         deallocate(zMod)
+    if (allocated(ux_arr))       deallocate(ux_arr)
+    if (allocated(uy_arr))       deallocate(uy_arr)
+    if (allocated(kbnx_arr))     deallocate(kbnx_arr)
+    if (allocated(kbny_arr))     deallocate(kbny_arr)
+    if (allocated(zundtype_arr)) deallocate(zundtype_arr)
+    if (allocated(chic_disp))    deallocate(chic_disp)
+    if (allocated(chic_slip))    deallocate(chic_slip)
+    if (allocated(chic_zbar))    deallocate(chic_zbar)
+    if (allocated(drift_zbar))   deallocate(drift_zbar)
+    if (allocated(enmod_wavenum)) deallocate(enmod_wavenum)
+    if (allocated(enmod_mag))    deallocate(enmod_mag)
+    if (allocated(quad_fx))      deallocate(quad_fx)
+    if (allocated(quad_fy))      deallocate(quad_fy)
+  end subroutine cleanupSetupModsArrays
+
+
+  ! ---------------------------------------------------------------------------
+  ! setupMods (no lattice file) must populate zundtype_arr(1) from the main
+  ! input type so initUndulator does not overwrite zUndType_G with
+  ! uninitialised memory (UKFELs/Puffin#150).
+  ! ---------------------------------------------------------------------------
+  @test
+  subroutine testSetupModsSingleUndulatorSetsType()
+    character(len=1024_ip) :: lattFile
+    character(len=32_ip) :: types(4), undTypeIn
+    character(len=32_ip) :: gotArrType(4), gotGlobalType(4), gotUndType(4)
+    integer :: gotArrSize(4)
+    type(tSavedLatticeGlobals) :: saved
+    type(tFELFrame) :: frame
+    type(tUndulator) :: und
+    real(kind=wp) :: taper, dz, ux, uy, kbnx, kbny, szl
+    integer(kind=ip) :: nStp, it
+
+    types(1) = 'curved'
+    types(2) = 'planepole'
+    types(3) = 'helical'
+    types(4) = ''
+
+    call saveLatticeGlobals(saved)
+
+    lattFile = ''
+    frame%rho = 0.01_wp
+    frame%gain_length = 1.0_wp
+    ioutInfo_G = 0_ip
+    qUndEnds_G = .false.
+
+    do it = 1, size(types)
+      undTypeIn = types(it)
+      taper = 0.0_wp
+      dz = 0.01_wp
+      ux = 0.0_wp
+      uy = 1.0_wp
+      kbnx = 0.0_wp
+      kbny = 0.0_wp
+      nStp = 10_ip
+
+      call cleanupSetupModsArrays()
+      call setupMods(lattFile, taper, frame%rho, nStp, dz, ux, uy, kbnx, kbny, &
+                     undTypeIn, frame)
+
+      gotArrSize(it) = size(zundtype_arr)
+      gotArrType(it) = zundtype_arr(1)
+
+      zUndType_G = 'sentinel'
+      szl = 0.0_wp
+      call initUndulator(1_ip, 0.0_wp, szl, frame, und)
+      call PopulateUndulatorFromGlobals(und)
+
+      gotGlobalType(it) = zUndType_G
+      gotUndType(it)    = und%undulator_type
+
+      call cleanupSetupModsArrays()
+    end do
+
+    call restoreLatticeGlobals(saved)
+
+    do it = 1, size(types)
+      @AssertEqual(1, gotArrSize(it))
+      @AssertTrue(gotArrType(it) == types(it))
+      @AssertTrue(ichar(gotArrType(it)(1:1)) /= 0)
+      @AssertTrue(gotGlobalType(it) == types(it))
+      @AssertTrue(gotUndType(it) == types(it))
+      @AssertTrue(ichar(gotUndType(it)(1:1)) /= 0)
+    end do
+
+  end subroutine testSetupModsSingleUndulatorSetsType
+
+
+  ! ---------------------------------------------------------------------------
+  ! End-to-end check that a single-undulator type survives setupMods ->
+  ! initUndulator -> PopulateUndulatorFromGlobals into the 3D field and
+  ! averaged-mode focusing branches (UKFELs/Puffin#150).
+  ! ---------------------------------------------------------------------------
+  @test
+  subroutine testSingleUndulatorTypeReachesFieldsAndFocus()
+    character(len=1024_ip) :: lattFile
+    character(len=32_ip) :: undTypeIn
+    type(tSavedLatticeGlobals) :: saved
+    type(tFELFrame) :: frame
+    type(tUndulator) :: und
+    type(tAvgFocusing) :: foc
+    real(kind=wp) :: taper, dz, ux, uy, kbnx, kbny, szl, sZ, szt, uArg
+    real(kind=wp) :: sx(1), sy(1), bx(1), by(1), bz(1)
+    real(kind=wp) :: kxCurved, kyCurved, gotCurvedBx, expected_bx
+    real(kind=wp) :: gotPlaneBz, expected_bz
+    integer(kind=ip) :: nStp
+
+    call saveLatticeGlobals(saved)
+
+    lattFile = ''
+    ioutInfo_G = 0_ip
+    qUndEnds_G = .false.
+    qOneD_G = .false.
+    qFocussing_G = .false.
+
+    frame%rho = 0.05_wp
+    frame%eta = 0.01_wp
+    frame%kappa = 1.0_wp
+    frame%gain_length = 1.0_wp
+
+    sx = [0.5_wp]
+    sy = [0.7_wp]
+    szt = 0.6_wp
+    sZ = 2.0_wp * frame%rho * szt
+
+    ! --- Curved-pole: off-axis bx is nonzero and averaged focusing is equal in x, y ---
+    undTypeIn = 'curved'
+    taper = 0.0_wp; dz = 0.01_wp; ux = 0.0_wp; uy = 1.0_wp
+    kbnx = 0.0_wp; kbny = 0.0_wp; nStp = 10_ip
+
+    call cleanupSetupModsArrays()
+    call setupMods(lattFile, taper, frame%rho, nStp, dz, ux, uy, kbnx, kbny, &
+                   undTypeIn, frame)
+    kxCurved = sqrt(frame%eta / (8.0_wp * frame%rho**2))
+    kyCurved = kxCurved
+    kx_und_G = kxCurved
+    ky_und_G = kyCurved
+    szl = 0.0_wp
+    call initUndulator(1_ip, 0.0_wp, szl, frame, und)
+    call PopulateUndulatorFromGlobals(und)
+    und%undulator_position = iUndMain_G
+
+    call getBFields(sx, sy, sZ, bx, by, bz, und, frame)
+    gotCurvedBx = bx(1)
+    call getAvgFocusCoef(sZ, und, frame, .false., foc)
+
+    call cleanupSetupModsArrays()
+
+    ! --- Plane-pole: 3D bz uses sinh(sqrt(eta)/(2*rho) * y), not linear y ---
+    undTypeIn = 'planepole'
+    call setupMods(lattFile, taper, frame%rho, nStp, dz, ux, uy, kbnx, kbny, &
+                   undTypeIn, frame)
+    kx_und_G = 0.0_wp
+    ky_und_G = 0.0_wp
+    szl = 0.0_wp
+    call initUndulator(1_ip, 0.0_wp, szl, frame, und)
+    call PopulateUndulatorFromGlobals(und)
+    und%undulator_position = iUndMain_G
+
+    call getBFields(sx, sy, sZ, bx, by, bz, und, frame)
+    gotPlaneBz = bz(1)
+
+    call cleanupSetupModsArrays()
+    call restoreLatticeGlobals(saved)
+
+    expected_bx = sinh(kxCurved * sx(1)) * sinh(kyCurved * sy(1)) * sin(szt)
+    @AssertEqual(expected_bx, gotCurvedBx, 1.0e-14_wp)
+    @AssertTrue(abs(gotCurvedBx) > 1.0e-3_wp)
+
+    @AssertEqual(foc%cNatY, foc%cNatX, 1.0e-14_wp)
+    @AssertTrue(foc%cNatX > 0.0_wp)
+
+    uArg = sqrt(frame%eta) / (2.0_wp * frame%rho) * sy(1)
+    expected_bz = sinh(uArg) * cos(szt)
+    @AssertEqual(expected_bz, gotPlaneBz, 1.0e-14_wp)
+    @AssertTrue(abs(gotPlaneBz - uArg * cos(szt)) > 1.0e-2_wp)
+
+  end subroutine testSingleUndulatorTypeReachesFieldsAndFocus
 
 end module testLatticeElements

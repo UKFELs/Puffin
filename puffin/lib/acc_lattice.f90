@@ -90,9 +90,11 @@ contains
 !> @param[inout] kbny_f Strong (scaled) in-undulator wavenumber in y (see manual)
 !> in the first undulator module. Input as the kbetay_SF specified in the main
 !> input file. Updated if a lattice file is supplied.
+!> @param[in] zUndType_f Undulator type specified in the main input file
+!> ('curved', 'planepole', 'helical', or blank for variably polarised).
 
   subroutine setupMods(lattFile, taper, sRho, nSteps_f, dz_f, &
-                       ux_f, uy_f, kbnx_f, kbny_f, frame)
+                       ux_f, uy_f, kbnx_f, kbny_f, zUndType_f, frame)
 
     implicit none (type, external)
 
@@ -101,6 +103,7 @@ contains
     real(kind=wp), intent(in) :: sRho
     real(kind=wp), intent(inout) :: dz_f, ux_f, uy_f, kbnx_f, kbny_f
     integer(kind=ip), intent(inout) :: nSteps_f
+    character(32_ip), intent(in) :: zUndType_f
     type(tFELFrame), intent(in) :: frame
 
 
@@ -194,14 +197,11 @@ contains
       delmz(1) = dz_f
       tapers(1) = taper
       nSteps_arr(1) = nSteps_f
-      nSteps_arr(1) = nSteps_f
-      delmz(1) = dz_f
-      mf(1) = 1_wp
-      tapers(1) = taper
       ux_arr(1) = ux_f
       uy_arr(1) = uy_f
       kbnx_arr(1) = kbnx_f
       kbny_arr(1) = kbny_f
+      zundtype_arr(1) = zUndType_f
 
     end if
 
