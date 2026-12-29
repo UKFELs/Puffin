@@ -6,8 +6,8 @@
 !!  the real-space boundary absorber (AbsorbRealSpace, kRef = |kz2Carrier|).
 !!
 !!  Exercises per-band carrier frequency propagation through LocalDiffraction,
-!!  applySmoothSlice, and AbsorbRealSpace across all 6 field components
-!!  (h = 1, 3, 5).
+!!  applySmoothSlice, and AbsorbRealSpace across the driven B_x components of
+!!  h = 1, 3, 5 (B_y stays identically zero in this plane-pole deck).
 !!
 !!  Goldens: see the regeneration note in testMPIIntegration3DAvgHarm.pf.in.
 !!

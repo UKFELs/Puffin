@@ -313,12 +313,10 @@ if (ENABLE_PARALLEL)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${AVGHARM_CASE}.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${AVGHARM_CASE}.in" COPYONLY)
     foreach(kind electrons integrated)
-      set(_gold "${CMAKE_CURRENT_SOURCE_DIR}/expected/3D/${AVGHARM_CASE}_expected_${kind}.h5")
-      if(EXISTS "${_gold}")
-        configure_file("${_gold}"
-          "${CMAKE_CURRENT_BINARY_DIR}/expected/3D/${AVGHARM_CASE}_expected_${kind}.h5"
-          COPYONLY)
-      endif()
+      configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/expected/3D/${AVGHARM_CASE}_expected_${kind}.h5"
+        "${CMAKE_CURRENT_BINARY_DIR}/expected/3D/${AVGHARM_CASE}_expected_${kind}.h5"
+        COPYONLY)
     endforeach()
 
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegration3DAvgHarm.pf.in"
