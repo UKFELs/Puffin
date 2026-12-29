@@ -438,11 +438,15 @@ contains
   end function getNY
 
 
-  subroutine readH5FieldDataOntoRootProcess3D(zFile, rfield, ifield, nX, nY, nZ2)
+  subroutine readH5FieldDataOntoRootProcess3D(zFile, rfield, ifield, nX, nY, nZ2, iComp)
 
     character(*), intent(in) :: zFile
     integer(kind=ip), intent(in) :: nX, nY, nZ2
     REAL(kind=WP), intent(out) :: rfield(:), ifield(:)
+    !> Field component to read, 1 (default) to nFieldComp: the real and
+    !> imaginary parts of component c are the 4th dimension's 2(c-1) and 2c-1.
+    !> Unaveraged dumps hold one, averaged ones two per band (B_x, B_y).
+    integer(kind=ip), intent(in), optional :: iComp
     INTEGER(HID_T) :: file_id
     INTEGER(HID_T) :: dset_id
     INTEGER(HID_T) :: dspace_id
@@ -451,9 +455,13 @@ contains
     character(1024_IP) :: filename
     INTEGER(HSIZE_T), DIMENSION(4) :: doffset, count
     INTEGER(HSIZE_T), DIMENSION(1) :: dsize_mem
+    integer(HSIZE_T) :: icr
     integer :: error
 
     filename = zfile
+
+    icr = 0_HSIZE_T
+    if (present(iComp)) icr = 2_HSIZE_T * int(iComp - 1_ip, HSIZE_T)
 
     if (tProcInfo_G%qRoot) then
       CALL h5open_f(error)
@@ -466,12 +474,12 @@ contains
       CALL h5screate_simple_f(1, dsize_mem, memspace, error)
       CALL h5Dget_space_f(dset_id, dspace_id, error)
 
-      doffset = [0_HSIZE_T, 0_HSIZE_T, 0_HSIZE_T, 0_HSIZE_T]
+      doffset = [0_HSIZE_T, 0_HSIZE_T, 0_HSIZE_T, icr]
       CALL h5sselect_hyperslab_f(dspace_id, H5S_SELECT_SET_F, doffset, count, error)
       CALL h5dread_f(dset_id, H5T_NATIVE_DOUBLE, rfield, dsize_mem, error, &
         file_space_id=dspace_id, mem_space_id=memspace)
 
-      doffset = [0_HSIZE_T, 0_HSIZE_T, 0_HSIZE_T, 1_HSIZE_T]
+      doffset = [0_HSIZE_T, 0_HSIZE_T, 0_HSIZE_T, icr + 1_HSIZE_T]
       CALL h5sselect_hyperslab_f(dspace_id, H5S_SELECT_SET_F, doffset, count, error)
       CALL h5dread_f(dset_id, H5T_NATIVE_DOUBLE, ifield, dsize_mem, error, &
         file_space_id=dspace_id, mem_space_id=memspace)

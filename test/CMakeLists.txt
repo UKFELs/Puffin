@@ -290,6 +290,45 @@ if (ENABLE_PARALLEL)
     )
   endforeach()
 
+  # 3D diffraction of averaged-mode harmonic bands (UKFELs/Puffin#174).
+  # Entries are case|expect_y_driven: planar and local drive B_x only while
+  # elliptical drives both B_x and B_y in every band (h = 1, 3, 5).
+  set(PUFFIN_AVG_HARM_3D_CASES
+    "avg_harm_3d_planar|.false."
+    "avg_harm_3d_elliptical|.true."
+    "avg_harm_3d_local|.false."
+  )
+
+  foreach(f avg_harm_3d_beam.in avg_harm_3d_seed_x.in avg_harm_3d_seed_circ.in)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${f}"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${f}" COPYONLY)
+  endforeach()
+
+  foreach(entry IN LISTS PUFFIN_AVG_HARM_3D_CASES)
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 AVGHARM_CASE)
+    list(GET entry 1 AVGHARM_EXPECT_Y)
+    set(AVGHARM_MODULE "testAvgHarm3D_${AVGHARM_CASE}")
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${AVGHARM_CASE}.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${AVGHARM_CASE}.in" COPYONLY)
+    foreach(kind electrons integrated)
+      configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/expected/3D/${AVGHARM_CASE}_expected_${kind}.h5"
+        "${CMAKE_CURRENT_BINARY_DIR}/expected/3D/${AVGHARM_CASE}_expected_${kind}.h5"
+        COPYONLY)
+    endforeach()
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegration3DAvgHarm.pf.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/${AVGHARM_MODULE}.pf" @ONLY)
+
+    add_pfunit_ctest (puffin_e2e_tests_${AVGHARM_CASE}
+      TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${AVGHARM_MODULE}.pf"
+      LINK_LIBRARIES puffin_mpi
+      MAX_PES 2
+    )
+  endforeach()
+
   # Beam loading from a sliced dist file in SI mode (qScaled = .false.), 3D
   # and 1D. These check the step-0 beam against the dist file directly, so
   # there are no golden files. Same template-per-case pattern as above.

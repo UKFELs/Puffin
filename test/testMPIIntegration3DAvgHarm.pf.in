@@ -1,0 +1,380 @@
+!> End-to-end tests for 3D diffraction of averaged-mode harmonic bands
+!! (UKFELs/Puffin#174).
+!!
+!! Each case runs a small 3D averaged-mode deck (41x41x48 temporal envelope
+!! mesh, lambdarPerCell = 1.0, avgHarmonics = 3, 5, qDiffraction = .true.,
+!! 8 periods at 4 steps/period = 32 steps, 2240 deterministic Halton
+!! macroparticles with iMPsZ2PerWave = 14 > 2*5, q_noise = .false., 2 ranks):
+!!
+!!   avg_harm_3d_planar      plane-pole undulator, default global diffraction
+!!                           path (global FFTW-MPI transform + spectral
+!!                           absorber). Drives B_x in h = 1, 3, 5; B_y stays
+!!                           identically zero in every band.
+!!   avg_harm_3d_elliptical  elliptical undulator (sux = 0.5, suy = 1.0),
+!!                           default global diffraction path. Drives BOTH B_x
+!!                           and B_y in every band (all 6 field components
+!!                           nonzero).
+!!   avg_harm_3d_local       plane-pole undulator with the #161 z2-local
+!!                           diffraction option (qDiffLocal + qDiffBlend +
+!!                           qSmoothFilter, 6-node halo, real-space absorber
+!!                           AbsorbRealSpace with kRef = |kz2Carrier|).
+!!
+!! What is compared at the final dump (index 2, step 32):
+!!   1. Every macroparticle (x, y, z2, px, py, gam) to 1e-10 against the
+!!      committed electron golden (~142 KB per case).
+!!   2. The integrated total power profile 'power' AND each harmonic band's
+!!      integrated power profile ('power_h1', 'power_h3', 'power_h5', plus
+!!      their 'bandHarmonic'/'bandFreq' attributes and sum == total power) to
+!!      1e-6 of each profile's peak against the committed integrated golden
+!!      (~132 KB per case). 1e-6 (rather than 1e-10) is used here because
+!!      fPower_3D -> m_trapz2D/m_trapz in av_write.f90 accumulates in default
+!!      32-bit real, so Linux x86_64 and macOS arm64 can differ by single-
+!!      precision ULPs (~1e-7). All double-precision quantities below stay at
+!!      1e-10.
+!!   3. Each harmonic band's 3D field component separately (all 6 components:
+!!      B_x and B_y for h = 1, 3, 5), read from the full 3D dump via
+!!      readH5FieldDataOntoRootProcess3D(..., iComp=ic). A 41x41x48x12 field
+!!      dump is ~7.4 MB, too large to commit for three cases, so each component
+!!      is pinned to 1e-10 relative by five positive-definite 3D reductions
+!!      (sum|Re|, sum|Im|, sum|B|^2, max|B|, and transverse second moment
+!!      sum((x^2 + y^2)|B|^2)) hard-coded below, as in testMPIIntegration3DBig.
+!!      Undriven B_y components in the planar cases are asserted identically
+!!      zero; all driven components are asserted strictly nonzero.
+!!
+!! To regenerate the goldens, from build/test/:
+!!
+!!   mpiexec -n 2 ../puffin/puffin inputs/3D/<case>.in
+!!   cp inputs/3D/<case>_electrons_2.h5  ../../test/expected/3D/<case>_expected_electrons.h5
+!!   cp inputs/3D/<case>_integrated_2.h5 ../../test/expected/3D/<case>_expected_integrated.h5
+!!
+!! then re-run cmake and ctest; the test prints each component's five
+!! reduction constants in paste-ready format under the GOLDEN REFERENCE banner.
+!!
+!! This file is a template. test/CMakeLists.txt configures one copy per case,
+!! each built into its own test binary so puffin_main starts from clean
+!! globals. This copy runs @AVGHARM_CASE@.
+
+module @AVGHARM_MODULE@
+
+  use pFUnit
+  use MPI
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  use puffin_kinds
+  use puffin_mod, only: puffin_main
+  use H5in, only: getMacroparticleCount, readH5BeamDataOntoRootProcess, &
+                  getNX, getNY, getNZ2, readH5FieldDataOntoRootProcess3D, &
+                  getH5DatasetLength1D, readH5Dataset1DOntoRootProcess, getWriteStep, &
+                  h5DatasetExists, readH5DatasetIntAttrOntoRoot, readH5DatasetFloatAttrOntoRoot
+  use globals, only: sLengthOfElmX_G, sLengthOfElmY_G
+  use puffin_mpiInfo, only: tProcInfo_G
+  implicit none
+
+  integer(kind=ip), parameter :: FINAL_INDEX  = 2_ip
+  integer(kind=ip), parameter :: FINAL_STEP   = 32_ip
+  integer(kind=ip), parameter :: EXPECTED_NX  = 41_ip
+  integer(kind=ip), parameter :: EXPECTED_NY  = 41_ip
+  integer(kind=ip), parameter :: EXPECTED_NZ2 = 48_ip
+  integer(kind=ip), parameter :: N_COMP       = 6_ip
+  integer(kind=ip), parameter :: N_BANDS      = 3_ip
+  integer(kind=ip), parameter :: BAND_HARMS(N_BANDS) = [1_ip, 3_ip, 5_ip]
+
+  real(kind=wp), parameter :: tol    = 1.0e-10_wp
+  ! fPower_3D uses single-precision m_trapz/m_trapz2D in av_write.f90, so
+  ! integrated 3D power can shift by single-precision ULPs (~1e-7) across
+  ! compilers/architectures (e.g. Linux x86_64 vs macOS arm64 FMA). Tighten
+  ! back to 1e-10 when UKFELs/Puffin#180 promotes m_trapz/m_trapz2D to wp.
+  real(kind=wp), parameter :: powTol = 1.0e-6_wp
+
+  character(len=*), parameter :: caseName = '@AVGHARM_CASE@'
+  logical, parameter :: qExpectY = @AVGHARM_EXPECT_Y@
+  character(len=5), parameter :: COMP_LABELS(N_COMP) = &
+    ['h1_Bx', 'h1_By', 'h3_Bx', 'h3_By', 'h5_Bx', 'h5_By']
+  character(len=7), parameter :: METRIC_LABELS(5) = &
+    ['sum|Re|', 'sum|Im|', 'sum|B|2', 'max|B| ', 'r2Mom  ']
+
+contains
+
+  !> Golden per-component 3D field reductions: columns are components 1..6
+  !! (h=1 Bx, h=1 By, h=3 Bx, h=3 By, h=5 Bx, h=5 By); rows are
+  !! (1) sum|Re|, (2) sum|Im|, (3) sum|B|^2, (4) max|B|, (5) sum((x^2+y^2)|B|^2).
+  subroutine getGoldenBandMetrics(name, ref)
+    character(*), intent(in) :: name
+    real(kind=wp), intent(out) :: ref(5, N_COMP)
+
+    ref = 0.0_wp
+
+    select case (trim(name))
+    case ('avg_harm_3d_planar')
+      ref(:, 1) = [ 3.55098249346094130E+000_wp, 5.65695740162392511E+001_wp, &
+                    5.64401661728198523E+000_wp, 2.89205443163155551E-001_wp, &
+                    1.50807503161504020E+000_wp ]
+      ref(:, 3) = [ 7.68965920488250687E-002_wp, 1.43151389202317042E-001_wp, &
+                    7.86325551439666191E-005_wp, 1.09161965600200928E-003_wp, &
+                    2.54828073904555903E-005_wp ]
+      ref(:, 5) = [ 2.35233997775030311E-002_wp, 2.91016091659608810E-002_wp, &
+                    3.98081260767927273E-006_wp, 2.29250968298268948E-004_wp, &
+                    1.40851673496230214E-006_wp ]
+    case ('avg_harm_3d_elliptical')
+      ref(:, 1) = [ 3.54731688307475679E+000_wp, 5.66277721204927147E+001_wp, &
+                    5.64938014945825007E+000_wp, 2.89205378103025046E-001_wp, &
+                    1.50938797608454101E+000_wp ]
+      ref(:, 2) = [ 5.58599077111848388E+001_wp, 3.32117556983547813E+000_wp, &
+                    5.58447083538508693E+000_wp, 2.89205510319176573E-001_wp, &
+                    1.49166057413557773E+000_wp ]
+      ref(:, 3) = [ 5.66112714417775775E-002_wp, 1.05812563869547877E-001_wp, &
+                    4.29825745435464087E-005_wp, 8.15661494324845782E-004_wp, &
+                    1.38439524134594400E-005_wp ]
+      ref(:, 4) = [ 6.29805347717263542E-002_wp, 3.36955468761915775E-002_wp, &
+                    1.52284917744604861E-005_wp, 4.85488425655058954E-004_wp, &
+                    4.90439211122904605E-006_wp ]
+      ref(:, 5) = [ 1.22275426213977207E-002_wp, 1.51923676386892231E-002_wp, &
+                    1.08358410637509079E-006_wp, 1.20332216553104834E-004_wp, &
+                    3.81485445099565551E-007_wp ]
+      ref(:, 6) = [ 9.22409407326469158E-003_wp, 7.42397269827839608E-003_wp, &
+                    3.99465279775282153E-007_wp, 7.30624823299642982E-005_wp, &
+                    1.40620938248986803E-007_wp ]
+    case ('avg_harm_3d_local')
+      ref(:, 1) = [ 3.08701501007793722E+000_wp, 4.58485073046594636E+001_wp, &
+                    3.88136389127238779E+000_wp, 2.45474939202111053E-001_wp, &
+                    9.77988849568276919E-001_wp ]
+      ref(:, 3) = [ 7.67423420885388341E-002_wp, 1.42324753534542603E-001_wp, &
+                    7.79417796246795571E-005_wp, 1.09163388161711531E-003_wp, &
+                    2.52729219592036238E-005_wp ]
+      ref(:, 5) = [ 2.34692975811133589E-002_wp, 2.89998140198087367E-002_wp, &
+                    3.96067918540090856E-006_wp, 2.29235765545434360E-004_wp, &
+                    1.40214069972448044E-006_wp ]
+    case default
+      error stop 'Unknown avg_harm_3d case name'
+    end select
+
+  end subroutine getGoldenBandMetrics
+
+
+  @mpitest(npes=[2])
+  subroutine testAvgHarm3DCase(this)
+
+    class(MpiTestMethod), intent(inout) :: this
+
+    character(len=1024_ip) :: deck, outBase, step_str, fieldFile, elecFile, intFile, &
+                              expElec, expInt
+    character(len=16) :: bSfx
+    character(len=64) :: msg
+    logical :: qOK, file_exists, qDriven, qHasPow, qHasPowSI, qHasExpPow
+    integer(kind=ip) :: nMPs, nMPsExp, i, ib, nPow, nX, nY, nZ2, nField, ntr, ix, iy, iz, ic, it, off
+    real(kind=wp), allocatable :: sElX(:), sElY(:), sElZ2(:), sElPX(:), sElPY(:), &
+                                  sElGam(:), chi_bar(:)
+    real(kind=wp), allocatable :: eX(:), eY(:), eZ2(:), ePX(:), ePY(:), eGam(:), eChi(:)
+    real(kind=wp), allocatable :: power(:), ePower(:), powerB(:), ePowerB(:), powerSum(:)
+    real(kind=wp), allocatable :: rfield(:), ifield(:), r2(:)
+    real(kind=wp) :: xv, yv, sumAbsR, sumAbsI, intens, maxAmp, r2Mom
+    real(kind=wp) :: ref(5, N_COMP), got(5, N_COMP)
+
+    deck = 'inputs/3D/' // caseName // '.in'
+    outBase = 'inputs/3D/' // caseName
+
+    call puffin_main(deck, qOK)
+    @assertTrue(qOK)
+
+    write(step_str, '(i0)') FINAL_INDEX
+    fieldFile = trim(outBase) // '_aperp_' // trim(step_str) // '.h5'
+    elecFile  = trim(outBase) // '_electrons_' // trim(step_str) // '.h5'
+    intFile   = trim(outBase) // '_integrated_' // trim(step_str) // '.h5'
+    expElec   = 'expected/3D/' // caseName // '_expected_electrons.h5'
+    expInt    = 'expected/3D/' // caseName // '_expected_integrated.h5'
+
+    inquire(file=fieldFile, exist=file_exists)
+    @assertTrue(file_exists)
+    inquire(file=elecFile, exist=file_exists)
+    @assertTrue(file_exists)
+    inquire(file=intFile, exist=file_exists)
+    @assertTrue(file_exists)
+    inquire(file=expElec, exist=file_exists)
+    @assertTrue(file_exists)
+    inquire(file=expInt, exist=file_exists)
+    @assertTrue(file_exists)
+    if (anyExceptions()) return
+
+    if (tProcInfo_G%qroot) then
+      @assertEqual(FINAL_STEP, getWriteStep(trim(fieldFile)))
+      @assertEqual(FINAL_STEP, getWriteStep(trim(elecFile)))
+      @assertEqual(FINAL_STEP, getWriteStep(trim(intFile)))
+    end if
+
+    ! --- Electrons: every macroparticle to 1e-10 ---
+
+    nMPs    = getMacroparticleCount(trim(elecFile))
+    nMPsExp = getMacroparticleCount(trim(expElec))
+    if (.not. tProcInfo_G%qRoot) then
+      nMPs    = 0_ip
+      nMPsExp = 0_ip
+    end if
+
+    if (tProcInfo_G%qroot) then
+      @assertEqual(nMPsExp, nMPs)
+    end if
+    if (anyExceptions()) return
+
+    allocate(sElX(nMPs), sElY(nMPs), sElZ2(nMPs), sElPX(nMPs), sElPY(nMPs), &
+             sElGam(nMPs), chi_bar(nMPs))
+    allocate(eX(nMPs), eY(nMPs), eZ2(nMPs), ePX(nMPs), ePY(nMPs), eGam(nMPs), eChi(nMPs))
+
+    call readH5BeamDataOntoRootProcess(trim(elecFile), &
+      sElX, sElY, sElZ2, sElPX, sElPY, sElGam, chi_bar, nMPs)
+    call readH5BeamDataOntoRootProcess(trim(expElec), &
+      eX, eY, eZ2, ePX, ePY, eGam, eChi, nMPs)
+
+    if (tProcInfo_G%qroot) then
+      do i = 1, nMPs
+        @assertTrue(any(abs(eX   - sElX(i))   <= tol))
+        @assertTrue(any(abs(eY   - sElY(i))   <= tol))
+        @assertTrue(any(abs(eZ2  - sElZ2(i))  <= tol))
+        @assertTrue(any(abs(ePX  - sElPX(i))  <= tol))
+        @assertTrue(any(abs(ePY  - sElPY(i))  <= tol))
+        @assertTrue(any(abs(eGam - sElGam(i)) <= tol))
+      end do
+    end if
+
+    deallocate(sElX, sElY, sElZ2, sElPX, sElPY, sElGam, chi_bar)
+    deallocate(eX, eY, eZ2, ePX, ePY, eGam, eChi)
+
+    ! --- Integrated total and per-band power profiles, relative to each peak ---
+
+    nPow = getH5DatasetLength1D(trim(intFile), 'power')
+    if (tProcInfo_G%qroot) then
+      @assertEqual(getH5DatasetLength1D(trim(expInt), 'power'), nPow)
+    end if
+    if (anyExceptions()) return
+
+    allocate(power(nPow), ePower(nPow), powerB(nPow), ePowerB(nPow), powerSum(nPow))
+    call readH5Dataset1DOntoRootProcess(trim(intFile), 'power', power, nPow)
+    call readH5Dataset1DOntoRootProcess(trim(expInt), 'power', ePower, nPow)
+
+    if (tProcInfo_G%qroot) then
+      @assertTrue(maxval(abs(ePower)) > 0.0_wp)
+      @assertEqual(ePower, power, powTol * maxval(abs(ePower)))
+      powerSum = 0.0_wp
+    end if
+
+    do ib = 1_ip, N_BANDS
+      write(bSfx, '("_h", i0)') BAND_HARMS(ib)
+
+      if (tProcInfo_G%qroot) then
+        qHasPow    = h5DatasetExists(trim(intFile), 'power' // trim(bSfx))
+        qHasPowSI  = h5DatasetExists(trim(intFile), 'powerSI' // trim(bSfx))
+        qHasExpPow = h5DatasetExists(trim(expInt),  'power' // trim(bSfx))
+        @assertTrue(qHasPow,    message='missing power' // trim(bSfx) // ' in output')
+        @assertTrue(qHasPowSI,  message='missing powerSI' // trim(bSfx) // ' in output')
+        @assertTrue(qHasExpPow, message='missing power' // trim(bSfx) // ' in golden')
+      end if
+      if (anyExceptions()) return
+
+      if (tProcInfo_G%qroot) then
+        @assertEqual(nPow, getH5DatasetLength1D(trim(intFile), 'power' // trim(bSfx)))
+        @assertEqual(nPow, getH5DatasetLength1D(trim(expInt),  'power' // trim(bSfx)))
+        @assertEqual(BAND_HARMS(ib), readH5DatasetIntAttrOntoRoot(trim(intFile), 'power' // trim(bSfx), 'bandHarmonic'))
+        @assertEqual(BAND_HARMS(ib), readH5DatasetIntAttrOntoRoot(trim(intFile), 'powerSI' // trim(bSfx), 'bandHarmonic'))
+        @assertEqual(real(BAND_HARMS(ib), wp), readH5DatasetFloatAttrOntoRoot(trim(intFile), 'power' // trim(bSfx), 'bandFreq'), tol)
+        @assertEqual(real(BAND_HARMS(ib), wp), readH5DatasetFloatAttrOntoRoot(trim(intFile), 'powerSI' // trim(bSfx), 'bandFreq'), tol)
+      end if
+      if (anyExceptions()) return
+
+      call readH5Dataset1DOntoRootProcess(trim(intFile), 'power' // trim(bSfx), powerB, nPow)
+      call readH5Dataset1DOntoRootProcess(trim(expInt),  'power' // trim(bSfx), ePowerB, nPow)
+
+      if (tProcInfo_G%qroot) then
+        @assertTrue(maxval(abs(ePowerB)) > 0.0_wp)
+        @assertEqual(ePowerB, powerB, powTol * maxval(abs(ePowerB)))
+        powerSum = powerSum + powerB
+      end if
+    end do
+
+    if (tProcInfo_G%qroot) then
+      @assertEqual(power, powerSum, tol * maxval(abs(power)))
+    end if
+
+    deallocate(power, ePower, powerB, ePowerB, powerSum)
+
+    ! --- Per-band 3D field comparison (all 6 components: h = 1, 3, 5; x and y) ---
+
+    nX  = getNX(trim(fieldFile))
+    nY  = getNY(trim(fieldFile))
+    nZ2 = getNZ2(trim(fieldFile))
+
+    if (tProcInfo_G%qroot) then
+      @assertEqual(EXPECTED_NX,  nX)
+      @assertEqual(EXPECTED_NY,  nY)
+      @assertEqual(EXPECTED_NZ2, nZ2)
+    end if
+    if (anyExceptions()) return
+
+    nField = nX * nY * nZ2
+    ntr    = nX * nY
+    allocate(rfield(nField), ifield(nField), r2(ntr))
+
+    if (tProcInfo_G%qroot) then
+      do iy = 1_ip, nY
+        yv = (real(iy - 1_ip, wp) - 0.5_wp * real(nY - 1_ip, wp)) * sLengthOfElmY_G
+        do ix = 1_ip, nX
+          xv = (real(ix - 1_ip, wp) - 0.5_wp * real(nX - 1_ip, wp)) * sLengthOfElmX_G
+          r2(ix + nX * (iy - 1_ip)) = xv * xv + yv * yv
+        end do
+      end do
+      call getGoldenBandMetrics(caseName, ref)
+      print *, '--- GOLDEN REFERENCE VALUES (', caseName, ') ---'
+    end if
+
+    do ic = 1_ip, N_COMP
+
+      call readH5FieldDataOntoRootProcess3D(trim(fieldFile), rfield, ifield, nX, nY, nZ2, ic)
+
+      if (tProcInfo_G%qroot) then
+
+        sumAbsR = sum(abs(rfield))
+        sumAbsI = sum(abs(ifield))
+        intens  = sum(rfield * rfield + ifield * ifield)
+        maxAmp  = sqrt(maxval(rfield * rfield + ifield * ifield))
+
+        r2Mom = 0.0_wp
+        do iz = 1_ip, nZ2
+          off = (iz - 1_ip) * ntr
+          do it = 1_ip, ntr
+            r2Mom = r2Mom + r2(it) * (rfield(off + it)**2 + ifield(off + it)**2)
+          end do
+        end do
+
+        got(:, ic) = [sumAbsR, sumAbsI, intens, maxAmp, r2Mom]
+
+        write(*, '(6x, "ref(:, ", i1, ") = [ ", es25.17e3, "_wp, ", es25.17e3, "_wp, &", /, &
+                  &20x, es25.17e3, "_wp, ", es25.17e3, "_wp, &", /, &
+                  &20x, es25.17e3, "_wp ]")') ic, got(:, ic)
+
+      end if
+
+    end do
+
+    if (tProcInfo_G%qroot) then
+      do ic = 1_ip, N_COMP
+        qDriven = (mod(ic, 2_ip) == 1_ip) .or. qExpectY
+        if (qDriven) then
+          @assertTrue(got(3, ic) > 0.0_wp, message=COMP_LABELS(ic) // ' sum|B|2 <= 0')
+          @assertTrue(got(4, ic) > 0.0_wp, message=COMP_LABELS(ic) // ' max|B| <= 0')
+          @assertTrue(got(5, ic) > 0.0_wp, message=COMP_LABELS(ic) // ' r2Mom <= 0')
+          do i = 1, 5
+            msg = COMP_LABELS(ic) // ' ' // trim(METRIC_LABELS(i))
+            @assertTrue(ieee_is_finite(got(i, ic)), message=trim(msg) // ' not finite')
+            @assertEqual(ref(i, ic), got(i, ic), tol * abs(ref(i, ic)), message=trim(msg))
+          end do
+        else
+          do i = 1, 5
+            msg = COMP_LABELS(ic) // ' ' // trim(METRIC_LABELS(i))
+            @assertEqual(0.0_wp, got(i, ic), 0.0_wp, message=trim(msg))
+          end do
+        end if
+      end do
+    end if
+
+    deallocate(rfield, ifield, r2)
+
+  end subroutine testAvgHarm3DCase
+
+end module @AVGHARM_MODULE@

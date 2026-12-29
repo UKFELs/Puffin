@@ -1,0 +1,21 @@
+! PUFFIN SEED FILE
+!
+! Circular fundamental Gaussian seed for avg_harm_3d_elliptical: seeds both
+! x and y components of the fundamental (h = 1), while both x and y components
+! of the 3rd and 5th harmonic bands are driven from zero by the beam in the
+! elliptical undulator.
+
+&NSLIST
+nseeds = 1
+/
+
+&SLIST
+freqf = 1.0
+sA0_X = 0.1
+sA0_Y = 0.1
+sSigmaF = 0.5, 0.5, 0.5
+qFlatTop = .false.
+meanZ2 = 0.5
+qRndFj_G = .false.
+sSigFj_G = 1.0
+/

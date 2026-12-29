@@ -1,0 +1,32 @@
+! PUFFIN BEAM FILE
+!
+! Compact, deterministic 3D beam for the avg_harm_3d_* averaged-mode harmonic
+! diffraction decks. Flat-top in z2 (length 0.5, ~4 resonant wavelengths at
+! rho = 0.01) with iMPsZ2PerWave = 14 (> 2h = 10 for the 5th harmonic, so the
+! beam resolves h = 3 and h = 5 bunching without aliasing). TrLdMeth = 2 fills
+! the transverse and energy dimensions with Halton sequences (40 particles per
+! z2 slice -> 56 x 40 = 2240 macroparticles total), so with q_noise = .false.
+! nothing draws from the compiler's RNG and the electron goldens stay ~142 KB.
+! Narrow transverse width (sSigmaE = 0.5) gives strong 3D diffraction while
+! staying well inside the 41x41 transverse mesh's non-absorbing interior.
+
+&NBLIST
+nbeams = 1
+dtype = 'simple'
+/
+
+&BLIST
+sSigmaE = 0.5, 0.5, 1E8, 1.0, 1.0, 0.001
+sLenE = 1E-6, 1E-6, 0.5, 1E-6, 1E-6, 0.006
+iMPsZ2PerWave = 14
+TrLdMeth = 2
+nseqparts = 40
+emitx = 0.2
+emity = 0.2
+bcenter = 0.0
+gammaf = 1.0
+qRndEj_G = .false.
+sSigEj_G = 0.02
+qMatched_A = .false.
+qFixCharge = .true.
+/
