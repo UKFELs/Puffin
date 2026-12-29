@@ -47,10 +47,12 @@ other on **handedness**: one physical circular field, expressed as an averaged
 envelope pair and as a resolved `(A_x, -A_y)` pair, has to come back with the
 same sign of P3. The state checks above cannot see this, since they assert
 `|P3| = 1` — circular, but not which way round. Both branches give `P3 = -1`
-pointwise across the interior (and likewise agree pointwise on P2 for a
-45-degree linear field at a quarter-cycle phase offset). Note that this is a
-*relative* check: both branches could still be consistently backwards, as
-nothing yet ties the sign to the undulator field that produces it (#143).
+pointwise across the interior, and likewise agree pointwise on a 45-degree
+linear field at a quarter-cycle phase offset (`P2 = -1`) and an elliptical
+field at non-quarter-cycle phases (`P2 = +1/2`, `P3 = +sqrt(3)/2`). Note that
+this is a *relative* check: both branches could still be consistently
+backwards, as nothing yet ties the sign to the undulator field that produces
+it (#143).
 
 `testPolarizationHilbert.py` additionally cross-validates: one physical field
 is built, the resolved version handed to the existing Hilbert path and the
