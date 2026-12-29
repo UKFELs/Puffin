@@ -72,6 +72,13 @@ def tokens(mode=None):
     return dict(_DARK) if mode == 'dark' else dict(_LIGHT)
 
 
+def band_palette(t):
+    """Distinct colours for per-band curves overlaid with the total."""
+    if t.get('mode') == 'dark':
+        return [t['beam'], t['select'], '#b37feb', '#e0b040', '#e06c9f']
+    return [t['beam'], t['select'], '#8f52c4', '#c99316', '#c23b75']
+
+
 # ── Bokeh ────────────────────────────────────────────────────────────────────
 
 def bokeh_theme(t):

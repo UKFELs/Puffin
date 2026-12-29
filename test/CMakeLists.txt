@@ -537,6 +537,11 @@ else()
     )
     set_tests_properties(pyPlotting_polarization PROPERTIES LABELS "python")
 
+    add_test(NAME pyPlotting_bandPower
+      COMMAND ${Python3_EXECUTABLE} "${PYPLOTTING_TESTS_DIR}/testBandPower.py"
+    )
+    set_tests_properties(pyPlotting_bandPower PROPERTIES LABELS "python")
+
     # The Hilbert test cross-validates the averaged path against the resolved
     # one, which calls scipy's transform as its reference.
     if(PYPLOTTING_SCIPY EQUAL 0)

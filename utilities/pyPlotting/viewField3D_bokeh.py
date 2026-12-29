@@ -148,14 +148,24 @@ pow_attrs = {}
 # whole integrated set (316 files on the fig7a run).
 POW_W = {pvd.SCALED: np.array([]), pvd.SI: np.array([])}
 POW_J = {pvd.SCALED: np.array([]), pvd.SI: np.array([])}
+BAND_META = []
+BAND_POW_W = {pvd.SCALED: {}, pvd.SI: {}}
+BAND_POW_J = {pvd.SCALED: {}, pvd.SI: {}}
 if int_files:
     print(f'Loading power curve ({len(int_files)} files)...', end=' ', flush=True)
     pz = []
     acc = {pvd.SCALED: ([], []), pvd.SI: ([], [])}
+    b_acc = {pvd.SCALED: {}, pvd.SI: {}}
     for p in int_files:
         with h5py.File(p, 'r') as f:
             pow_attrs = dict(f['runInfo'].attrs)
             pz.append(float(pow_attrs['zTotal']))
+            if not BAND_META:
+                bds = pvd.band_power_datasets(f, 'powerSI')
+                BAND_META = [(h, fr) for h, fr, _ in bds]
+                for mode in (pvd.SCALED, pvd.SI):
+                    for h, _ in BAND_META:
+                        b_acc[mode][h] = ([], [])
             for mode in (pvd.SCALED, pvd.SI):
                 u = pvd.Units(pow_attrs, mode)
                 arr = f[u.power_key][()]
@@ -163,12 +173,25 @@ if int_files:
                 # see puffin_viz_data.reduce_power
                 acc[mode][0].append(pvd.reduce_power(arr, pow_attrs)[0])
                 acc[mode][1].append(u.energy(arr, pow_attrs))
+                for h, _ in BAND_META:
+                    bkey = f'{u.power_key}_h{h}'
+                    if bkey in f:
+                        barr = f[bkey][()]
+                        b_acc[mode][h][0].append(pvd.reduce_power(barr, pow_attrs)[0])
+                        b_acc[mode][h][1].append(u.energy(barr, pow_attrs))
+                    else:
+                        b_acc[mode][h][0].append(np.nan)
+                        b_acc[mode][h][1].append(np.nan)
     pow_z = np.array(pz)
     for mode in (pvd.SCALED, pvd.SI):
         w, j = acc[mode]
         # guard against zeros on log axis
         POW_W[mode] = np.where(np.array(w) > 0, w, np.nan)
         POW_J[mode] = np.where(np.array(j) > 0, j, np.nan)
+        for h, _ in BAND_META:
+            bw, bj = b_acc[mode][h]
+            BAND_POW_W[mode][h] = np.where(np.array(bw) > 0, bw, np.nan)
+            BAND_POW_J[mode][h] = np.where(np.array(bj) > 0, bj, np.nan)
     int_z_vals = pow_z.copy()
     print(f'done  ({pvd.reduce_power(np.array([1.0]), pow_attrs)[1]})', flush=True)
 
@@ -185,12 +208,14 @@ def _closest_int_file(z):
 
 
 def load_power_profile(int_path, u):
-    """(z2 axis, power) — the temporal profile at one z, in u's units."""
+    """(z2 axis, total power, {harm: band power}) at one z, in u's units."""
     with h5py.File(int_path, 'r') as f:
         p = f[u.power_key][()]
         a = dict(f['runInfo'].attrs)
         b = pvd.mesh_bounds(f)
-    return u.z2_axis(len(p), a, b), p
+        bp = {h: f[f'{u.power_key}_h{h}'][()]
+              for h, _ in BAND_META if f'{u.power_key}_h{h}' in f}
+    return u.z2_axis(len(p), a, b), p, bp
 
 
 # ── lattice ───────────────────────────────────────────────────────────────────
@@ -378,16 +403,30 @@ p_power = figure(title=UNITS.power_title(pow_attrs),
                  y_axis_label=UNITS.power_label,
                  x_range=_zrange,
                  width=HW, height=230, tools=TOOLS, y_axis_type=_pow_axis)
+src_band_pow = {}
 if len(pow_z):
     src_pow = ColumnDataSource(dict(x=(pow_z*UNITS.z_mul).tolist(),
                                     y=pow_W.tolist()))
-    _r = p_power.line('x', 'y', source=src_pow, color=T['field'], line_width=2)
+    _kw = dict(legend_label='Total') if BAND_META else {}
+    _r = p_power.line('x', 'y', source=src_pow, color=T['field'], line_width=2, **_kw)
     p_power.add_tools(
         HoverTool(renderers=[_r], mode='vline', attachment='above',
                   tooltips=[('z', '@x{0.000} m'),
                             (pvd.reduce_power(np.array([1.0]), pow_attrs)[1],
                              '@y{0.00e+0} W')]),
         CrosshairTool(line_color=T['muted'], line_alpha=0.6, line_width=1))
+    _bcols = pvt.band_palette(T)
+    for _bi, (_h, _fr) in enumerate(BAND_META):
+        _s = ColumnDataSource(dict(x=(pow_z*UNITS.z_mul).tolist(),
+                                   y=BAND_POW_W[UNITS.mode][_h].tolist()))
+        src_band_pow[_h] = _s
+        p_power.line('x', 'y', source=_s, color=_bcols[_bi % len(_bcols)],
+                     line_dash='dashed', line_width=1.5,
+                     legend_label=pvd.band_label(_h, _fr))
+    if BAND_META:
+        pvt.style_legend(p_power, T)
+        p_power.legend.location = 'top_left'
+        p_power.legend.click_policy = 'hide'
 
 # ── energy vs z ───────────────────────────────────────────────────────────────
 # Peak power and energy answer different questions (how intense the spike is
@@ -404,14 +443,28 @@ p_energy = figure(title=UNITS.energy_title(pow_attrs),
                   y_axis_label=UNITS.energy_label,
                   x_range=_zrange,
                   width=HW, height=230, tools=TOOLS, y_axis_type=_e_axis)
+src_band_en = {}
 if len(pow_z):
     src_en = ColumnDataSource(dict(x=(pow_z*UNITS.z_mul).tolist(),
                                    y=pow_J.tolist()))
-    _r = p_energy.line('x', 'y', source=src_en, color=T['field'], line_width=2)
+    _kw = dict(legend_label='Total') if BAND_META else {}
+    _r = p_energy.line('x', 'y', source=src_en, color=T['field'], line_width=2, **_kw)
     p_energy.add_tools(
         HoverTool(renderers=[_r], mode='vline', attachment='above',
                   tooltips=[('z', '@x{0.000} m'), ('E', '@y{0.000e+0} J')]),
         CrosshairTool(line_color=T['muted'], line_alpha=0.6, line_width=1))
+    _bcols = pvt.band_palette(T)
+    for _bi, (_h, _fr) in enumerate(BAND_META):
+        _s = ColumnDataSource(dict(x=(pow_z*UNITS.z_mul).tolist(),
+                                   y=BAND_POW_J[UNITS.mode][_h].tolist()))
+        src_band_en[_h] = _s
+        p_energy.line('x', 'y', source=_s, color=_bcols[_bi % len(_bcols)],
+                      line_dash='dashed', line_width=1.5,
+                      legend_label=pvd.band_label(_h, _fr))
+    if BAND_META:
+        pvt.style_legend(p_energy, T)
+        p_energy.legend.location = 'top_left'
+        p_energy.legend.click_policy = 'hide'
 
 src_evline = ColumnDataSource(dict(x0=[z_vals[0]*UNITS.z_mul], y0=[_elo],
                                    x1=[z_vals[0]*UNITS.z_mul], y1=[_ehi]))
@@ -421,19 +474,33 @@ p_energy.segment('x0', 'y0', 'x1', 'y1', source=src_evline,
 # ── temporal profile: power vs ct-z at the current step ───────────────────────
 _ip0 = _closest_int_file(z_vals[0])
 if _ip0:
-    _tx0, _ty0 = load_power_profile(_ip0, UNITS)
+    _tx0, _ty0, _tbp0 = load_power_profile(_ip0, UNITS)
 else:
-    _tx0, _ty0 = np.array([0.0]), np.array([0.0])
+    _tx0, _ty0, _tbp0 = np.array([0.0]), np.array([0.0]), {}
 src_tprof = ColumnDataSource(dict(x=_tx0.tolist(), y=_ty0.tolist()))
 
 p_tprof = figure(title='Temporal profile  (at this z, %s)' % pvd.mode_label(attrs0),
                  x_axis_label=UNITS.z2_label, y_axis_label=UNITS.power_label,
                  width=PW, height=250, tools=TOOLS)
-_r = p_tprof.line('x', 'y', source=src_tprof, color=T['field'], line_width=2)
+_kw = dict(legend_label='Total') if BAND_META else {}
+_r = p_tprof.line('x', 'y', source=src_tprof, color=T['field'], line_width=2, **_kw)
 p_tprof.add_tools(
     HoverTool(renderers=[_r], mode='vline', attachment='above',
               tooltips=[('ct−z', '@x{0.00} µm'), ('P', '@y{0.00e+0} W')]),
     CrosshairTool(line_color=T['muted'], line_alpha=0.6, line_width=1))
+src_band_tprof = {}
+_bcols = pvt.band_palette(T)
+for _bi, (_h, _fr) in enumerate(BAND_META):
+    _by = _tbp0.get(_h, np.zeros_like(_tx0))
+    _s = ColumnDataSource(dict(x=_tx0.tolist(), y=_by.tolist()))
+    src_band_tprof[_h] = _s
+    p_tprof.line('x', 'y', source=_s, color=_bcols[_bi % len(_bcols)],
+                 line_dash='dashed', line_width=1.5,
+                 legend_label=pvd.band_label(_h, _fr))
+if BAND_META:
+    pvt.style_legend(p_tprof, T)
+    p_tprof.legend.location = 'top_right'
+    p_tprof.legend.click_policy = 'hide'
 
 # Marks which z2 node the x-y panels below are showing. It is a cursor into
 # the pulse, not data, so it wears the select hue.
@@ -620,6 +687,11 @@ def apply_units():
     if len(pow_z):
         src_pow.data = dict(x=zs.tolist(), y=pow_W.tolist())
         src_en.data  = dict(x=zs.tolist(), y=pow_J.tolist())
+        for _h, _ in BAND_META:
+            src_band_pow[_h].data = dict(x=zs.tolist(),
+                                         y=BAND_POW_W[UNITS.mode][_h].tolist())
+            src_band_en[_h].data  = dict(x=zs.tolist(),
+                                         y=BAND_POW_J[UNITS.mode][_h].tolist())
     _z = np.concatenate([a for a in (z_vals * UNITS.z_mul, zs) if len(a)])
     pad = max((float(_z.max()) - float(_z.min())) * 0.02, 1e-9)
     _zrange.start, _zrange.end = float(_z.min()) - pad, float(_z.max()) + pad
@@ -689,10 +761,15 @@ def update(attr, old, new):
     # temporal profile from the integrated dump nearest this z
     ip = _closest_int_file(z)
     if ip:
-        tx, ty = load_power_profile(ip, UNITS)
+        tx, ty, tbp = load_power_profile(ip, UNITS)
         src_tprof.data = dict(x=tx.tolist(), y=ty.tolist())
+        for _h, _ in BAND_META:
+            _by = tbp.get(_h, np.zeros_like(tx))
+            src_band_tprof[_h].data = dict(x=tx.tolist(), y=_by.tolist())
     else:
         src_tprof.data = dict(x=[], y=[])
+        for _h, _ in BAND_META:
+            src_band_tprof[_h].data = dict(x=[], y=[])
 
     status.text  = _status_html(idx)
 

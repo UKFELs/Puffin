@@ -43,7 +43,10 @@ module @POL_MODULE@
   use puffin_kinds
   use puffin_mod, only: puffin_main
   use H5in, only: getMacroparticleCount, readH5BeamDataOntoRootProcess, &
-                  readH5FieldDataOntoRootProcess, getNZ2, getWriteStep
+                  readH5FieldDataOntoRootProcess, getNZ2, getWriteStep, &
+                  getH5DatasetLength1D, readH5Dataset1DOntoRootProcess, &
+                  h5DatasetExists, readH5DatasetIntAttrOntoRoot, &
+                  readH5DatasetFloatAttrOntoRoot
   use globals
   use puffin_mpiInfo, only: tProcInfo_G
   implicit none
@@ -64,10 +67,19 @@ contains
     character(len=1024_ip) :: deck, base, fieldOut, elecOut, intOut, &
                               fieldExp, elecExp, intExp
     logical :: qOK, file_exists
-    integer(kind=ip) :: nMPs, nMPsExp, nZ2, nZ2Exp, ic, i
+    integer(kind=ip) :: nMPs, nMPsExp, nZ2, nZ2Exp, ic, i, ib, nBands
+    integer(kind=ip), parameter :: harmList(3) = [1_ip, 3_ip, 5_ip]
+    character(len=16) :: bSfx
     real(kind=wp), allocatable, dimension(:) :: x, y, z2, px, py, gam, chi, &
                                                 xe, ye, z2e, pxe, pye, game, chie
     real(kind=wp), allocatable, dimension(:) :: rf, imf, rfe, imfe
+    real(kind=wp), allocatable, dimension(:,:) :: aperpSq
+    real(kind=wp), allocatable, dimension(:) :: powTot, powSITot, intTot, intSITot, &
+                                                powExp, powSIExp, intExpArr, intSIExp, &
+                                                powB, powSIB, intB, intSIB, &
+                                                powSum, powSISum, intSum, intSISum, &
+                                                bandAperp
+    real(kind=wp) :: tolRel
 
     deck = 'inputs/1D/' // caseName // '.in'
     base = 'inputs/1D/' // caseName
@@ -131,6 +143,7 @@ contains
     if (anyExceptions()) return
 
     allocate(rf(nZ2), imf(nZ2), rfe(nZ2), imfe(nZ2))
+    allocate(aperpSq(nZ2, nComp))
 
     do ic = 1_ip, nComp
       call readH5FieldDataOntoRootProcess(trim(fieldOut), rf, imf, nZ2, ic)
@@ -138,8 +151,94 @@ contains
       if (tProcInfo_G%qRoot) then
         @assertEqual(rfe, rf, tol)
         @assertEqual(imfe, imf, tol)
+        aperpSq(:, ic) = rf**2 + imf**2
       end if
     end do
+
+!   Integrated power/intensity totals must match the golden in every case.
+
+    allocate(powTot(nZ2), powSITot(nZ2), intTot(nZ2), intSITot(nZ2))
+    allocate(powExp(nZ2), powSIExp(nZ2), intExpArr(nZ2), intSIExp(nZ2))
+
+    call readH5Dataset1DOntoRootProcess(trim(intOut), 'power', powTot, nZ2)
+    call readH5Dataset1DOntoRootProcess(trim(intOut), 'powerSI', powSITot, nZ2)
+    call readH5Dataset1DOntoRootProcess(trim(intOut), 'Intensity', intTot, nZ2)
+    call readH5Dataset1DOntoRootProcess(trim(intOut), 'IntensitySI', intSITot, nZ2)
+    call readH5Dataset1DOntoRootProcess(trim(intExp), 'power', powExp, nZ2)
+    call readH5Dataset1DOntoRootProcess(trim(intExp), 'powerSI', powSIExp, nZ2)
+    call readH5Dataset1DOntoRootProcess(trim(intExp), 'Intensity', intExpArr, nZ2)
+    call readH5Dataset1DOntoRootProcess(trim(intExp), 'IntensitySI', intSIExp, nZ2)
+
+    if (tProcInfo_G%qRoot) then
+      @assertEqual(powExp, powTot, tol * max(1.0_wp, maxval(abs(powExp))))
+      @assertEqual(powSIExp, powSITot, tol * max(1.0_wp, maxval(abs(powSIExp))))
+      @assertEqual(intExpArr, intTot, tol * max(1.0_wp, maxval(abs(intExpArr))))
+      @assertEqual(intSIExp, intSITot, tol * max(1.0_wp, maxval(abs(intSIExp))))
+    end if
+
+!   Per-band datasets: absent without extra harmonic bands, present and
+!   consistent with both the total and /aperp column sums when nComp > 2.
+
+    if (nComp <= 2_ip) then
+      if (tProcInfo_G%qRoot) then
+        @assertFalse(h5DatasetExists(trim(intOut), 'power_h1'))
+        @assertFalse(h5DatasetExists(trim(intOut), 'powerSI_h1'))
+        @assertFalse(h5DatasetExists(trim(intOut), 'Intensity_h1'))
+        @assertFalse(h5DatasetExists(trim(intOut), 'IntensitySI_h1'))
+      end if
+    else
+      nBands = nComp / 2_ip
+      allocate(powB(nZ2), powSIB(nZ2), intB(nZ2), intSIB(nZ2))
+      allocate(powSum(nZ2), powSISum(nZ2), intSum(nZ2), intSISum(nZ2), bandAperp(nZ2))
+      powSum = 0.0_wp
+      powSISum = 0.0_wp
+      intSum = 0.0_wp
+      intSISum = 0.0_wp
+
+      do ib = 1_ip, nBands
+        write(bSfx, '("_h", i0)') harmList(ib)
+
+        if (tProcInfo_G%qRoot) then
+          @assertTrue(h5DatasetExists(trim(intOut), 'power' // trim(bSfx)))
+          @assertTrue(h5DatasetExists(trim(intOut), 'powerSI' // trim(bSfx)))
+          @assertTrue(h5DatasetExists(trim(intOut), 'Intensity' // trim(bSfx)))
+          @assertTrue(h5DatasetExists(trim(intOut), 'IntensitySI' // trim(bSfx)))
+          @assertEqual(nZ2, getH5DatasetLength1D(trim(intOut), 'power' // trim(bSfx)))
+          @assertEqual(harmList(ib), readH5DatasetIntAttrOntoRoot(trim(intOut), 'power' // trim(bSfx), 'bandHarmonic'))
+          @assertEqual(harmList(ib), readH5DatasetIntAttrOntoRoot(trim(intOut), 'powerSI' // trim(bSfx), 'bandHarmonic'))
+          @assertEqual(harmList(ib), readH5DatasetIntAttrOntoRoot(trim(intOut), 'Intensity' // trim(bSfx), 'bandHarmonic'))
+          @assertEqual(harmList(ib), readH5DatasetIntAttrOntoRoot(trim(intOut), 'IntensitySI' // trim(bSfx), 'bandHarmonic'))
+          @assertEqual(real(harmList(ib), kind=wp), readH5DatasetFloatAttrOntoRoot(trim(intOut), 'power' // trim(bSfx), 'bandFreq'), tol)
+          @assertEqual(real(harmList(ib), kind=wp), readH5DatasetFloatAttrOntoRoot(trim(intOut), 'powerSI' // trim(bSfx), 'bandFreq'), tol)
+          @assertEqual(real(harmList(ib), kind=wp), readH5DatasetFloatAttrOntoRoot(trim(intOut), 'Intensity' // trim(bSfx), 'bandFreq'), tol)
+          @assertEqual(real(harmList(ib), kind=wp), readH5DatasetFloatAttrOntoRoot(trim(intOut), 'IntensitySI' // trim(bSfx), 'bandFreq'), tol)
+        end if
+
+        call readH5Dataset1DOntoRootProcess(trim(intOut), 'power' // trim(bSfx), powB, nZ2)
+        call readH5Dataset1DOntoRootProcess(trim(intOut), 'powerSI' // trim(bSfx), powSIB, nZ2)
+        call readH5Dataset1DOntoRootProcess(trim(intOut), 'Intensity' // trim(bSfx), intB, nZ2)
+        call readH5Dataset1DOntoRootProcess(trim(intOut), 'IntensitySI' // trim(bSfx), intSIB, nZ2)
+
+        if (tProcInfo_G%qRoot) then
+          bandAperp = aperpSq(:, 2_ip*ib - 1_ip) + aperpSq(:, 2_ip*ib)
+          tolRel = tol * max(1.0_wp, maxval(abs(bandAperp)))
+          @assertEqual(bandAperp, intB, tolRel)
+          @assertEqual(bandAperp * ata_G, powB, tol * max(1.0_wp, maxval(abs(powB))))
+          @assertTrue(maxval(powB) > 0.0_wp)
+          powSum = powSum + powB
+          powSISum = powSISum + powSIB
+          intSum = intSum + intB
+          intSISum = intSISum + intSIB
+        end if
+      end do
+
+      if (tProcInfo_G%qRoot) then
+        @assertEqual(powTot, powSum, tol * max(1.0_wp, maxval(abs(powTot))))
+        @assertEqual(powSITot, powSISum, tol * max(1.0_wp, maxval(abs(powSITot))))
+        @assertEqual(intTot, intSum, tol * max(1.0_wp, maxval(abs(intTot))))
+        @assertEqual(intSITot, intSISum, tol * max(1.0_wp, maxval(abs(intSITot))))
+      end if
+    end if
 
 !   The final dumps are at the step they claim
 
