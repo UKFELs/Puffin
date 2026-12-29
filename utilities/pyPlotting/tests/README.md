@@ -46,10 +46,9 @@ components verbatim.
 other on **handedness**: one physical circular field, expressed as an averaged
 envelope pair and as a resolved `(A_x, -A_y)` pair, has to come back with the
 same sign of P3. The state checks above cannot see this, since they assert
-`|P3| = 1` — circular, but not which way round. The averaged branch gives
-`P3 = -1` at every node; the unaveraged branch agrees on the median but flips
-on about a quarter of them, which is the phase-wrap defect #142, pinned by a
-check of its own so that fixing it fails loudly. Note that this is a
+`|P3| = 1` — circular, but not which way round. Both branches give `P3 = -1`
+pointwise across the interior (and likewise agree pointwise on P2 for a
+45-degree linear field at a quarter-cycle phase offset). Note that this is a
 *relative* check: both branches could still be consistently backwards, as
 nothing yet ties the sign to the undulator field that produces it (#143).
 

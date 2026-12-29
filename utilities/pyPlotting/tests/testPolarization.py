@@ -142,6 +142,8 @@ pp.nz = NZH          # getMagPhase reads the node count from module scope
 magxu, phasexu = pp.getMagPhase(unavgDump, RHO, 0, 0, 0)
 magyu, phaseyu = pp.getMagPhase(unavgDump, RHO, 0, 0, 1)
 s0u = numpy.maximum(magxu**2 + magyu**2, 1e-99)
+s1u = (magxu**2 - magyu**2) / s0u
+s2u = 2 * magxu * magyu * numpy.cos(phasexu - phaseyu) / s0u
 s3u = 2 * magxu * magyu * numpy.sin(phasexu - phaseyu) / s0u
 
 # Everything below is on the interior: getMagPhase's amplitude is a running
@@ -151,18 +153,35 @@ s3u = 2 * magxu * magyu * numpy.sin(phasexu - phaseyu) / s0u
 interior = slice(NPERWAVE, -NPERWAVE)
 ck.check('unaveraged: |Atilde_x| recovered', magxu[interior], 1.0)
 ck.check('unaveraged: |Atilde_y| recovered', magyu[interior], 1.0)
-ck.check('unaveraged: |s3/s0| = 1 (fully circular)',
-         numpy.abs(s3u[interior]), 1.0)
+ck.check('unaveraged: s1/s0 = 0', s1u[interior], 0.0)
+# Near peaks of cos, arccos(1 - eps) has O(sqrt(eps)) phase error (~3.7e-8),
+# which enters s2 linearly and s3 quadratically.
+ck.check('unaveraged: s2/s0 = 0', s2u[interior], 0.0, tol=1e-6)
+ck.check('unaveraged: s3/s0 = -1 everywhere (same handedness)',
+         s3u[interior], -1.0)
 
-# The handedness agrees, which is what this check is for. It is asserted on
-# the median rather than pointwise because getMagPhase reflects a negative
-# phase where it should wrap it (#142), which flips the reported sign on about
-# a quarter of the nodes.
-ck.check('unaveraged: same handedness as averaged',
-         numpy.median(s3u[interior]), -1.0, tol=0)
-# Pin how bad #142 is, so that fixing it fails this line and says so. Tighten
-# the line above to pointwise and delete this one at that point.
-ck.check('#142: a quarter of nodes report the opposite sign',
-         numpy.mean(numpy.sign(s3u[interior]) != -1.0), 0.248, tol=5e-3)
+# Diagonal linear polarisation at a quarter-cycle phase offset (A_x = A_y =
+# sin(carrier), so Atilde = (i, i)) exercises negative invcos - z2cyclic on
+# both components and catches phase-reflection flips in P2 as well as P3.
+diagEnv = numpy.full(NZH, 1j)
+_, _, s1da, s2da, s3da = stokes(fakeDump.envelopeDump(diagEnv, diagEnv, z2=z2))
+diagUnavg = fakeDump.resolvedDump(numpy.sin(carrier), -numpy.sin(carrier),
+                                  z2=z2)
+magxd, phasexd = pp.getMagPhase(diagUnavg, RHO, 0, 0, 0)
+magyd, phaseyd = pp.getMagPhase(diagUnavg, RHO, 0, 0, 1)
+s0d = numpy.maximum(magxd**2 + magyd**2, 1e-99)
+s1du = (magxd**2 - magyd**2) / s0d
+s2du = 2 * magxd * magyd * numpy.cos(phasexd - phaseyd) / s0d
+s3du = 2 * magxd * magyd * numpy.sin(phasexd - phaseyd) / s0d
+ck.check('unaveraged diagonal: phase_x constant (3pi/2)',
+         phasexd[interior], 1.5 * numpy.pi, tol=1e-6)
+ck.check('unaveraged diagonal: phase_y constant (pi/2)',
+         phaseyd[interior], 0.5 * numpy.pi, tol=1e-6)
+ck.check('unaveraged diagonal: s1/s0 matches averaged',
+         s1du[interior], s1da[interior])
+ck.check('unaveraged diagonal: s2/s0 matches averaged pointwise',
+         s2du[interior], s2da[interior])
+ck.check('unaveraged diagonal: s3/s0 matches averaged pointwise',
+         s3du[interior], s3da[interior])
 
 sys.exit(ck.report())

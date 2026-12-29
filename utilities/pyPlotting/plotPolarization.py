@@ -155,10 +155,7 @@ def getMagPhase(h5,rho,xi,yi,component):
     for a in range(0,nz-1):
       if h5.root.aperp[xi,yi,a,component]<h5.root.aperp[xi,yi,(a+1),component]:
         invcosx[a]=(2*numpy.pi)-invcosx[a]
-    phasex=numpy.subtract(invcosx,z2cyclic)
-    for a in range(0,nz):
-      if phasex[a]<0:
-        phasex[a]=numpy.pi*2-phasex[a]
+    phasex=numpy.mod(numpy.subtract(invcosx,z2cyclic),2.*numpy.pi)
     return magxrms, phasex
 
 if len(sys.argv) == 4 or len(sys.argv) == 3:
