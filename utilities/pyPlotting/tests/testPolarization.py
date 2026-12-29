@@ -14,11 +14,13 @@ distinguishes P2 from P3.
 The unaveraged path is checked to read its two components verbatim, since
 this script's fix has to leave unaveraged output alone.
 
-A last section takes one physical circular field, expresses it in both dump
-layouts, and checks that the two branches report the same handedness. The
-magnitude checks above cannot see that: |P3| = 1 says circular, not which way
-round. Note that both could still be consistently backwards - nothing here
-pins the sign against the undulator field that produces it. See #143.
+A last section takes physical fields (circular, diagonal linear, and
+elliptical at non-quarter-cycle phases), expresses each in both dump layouts,
+and checks that the two branches agree pointwise on Stokes parameters and
+handedness. The magnitude checks above cannot see handedness: |P3| = 1 says
+circular, not which way round. Note that both could still be consistently
+backwards - nothing here pins the sign against the undulator field that
+produces it. See #143.
 
 Run it directly; it needs only numpy. See README.md.
 """
@@ -142,27 +144,81 @@ pp.nz = NZH          # getMagPhase reads the node count from module scope
 magxu, phasexu = pp.getMagPhase(unavgDump, RHO, 0, 0, 0)
 magyu, phaseyu = pp.getMagPhase(unavgDump, RHO, 0, 0, 1)
 s0u = numpy.maximum(magxu**2 + magyu**2, 1e-99)
+s1u = (magxu**2 - magyu**2) / s0u
+s2u = 2 * magxu * magyu * numpy.cos(phasexu - phaseyu) / s0u
 s3u = 2 * magxu * magyu * numpy.sin(phasexu - phaseyu) / s0u
 
 # Everything below is on the interior: getMagPhase's amplitude is a running
 # RMS over one resonant wavelength, and its window clamps at both ends of the
-# array, so the outermost wavelength is not a fair comparison. Inside that the
-# demodulation is exact to machine precision.
+# array, so the outermost wavelength is not a fair comparison. Inside that,
+# the amplitude is exact to machine precision, while recovered phase has
+# O(sqrt(eps_mach)) (~few 1e-8) error at peaks and troughs (+-1) of any
+# sinusoid where arccos has vertical tangents; that enters a Stokes component
+# linearly wherever its derivative with respect to phase is non-zero.
 interior = slice(NPERWAVE, -NPERWAVE)
 ck.check('unaveraged: |Atilde_x| recovered', magxu[interior], 1.0)
 ck.check('unaveraged: |Atilde_y| recovered', magyu[interior], 1.0)
-ck.check('unaveraged: |s3/s0| = 1 (fully circular)',
-         numpy.abs(s3u[interior]), 1.0)
+ck.check('unaveraged: s1/s0 = 0', s1u[interior], 0.0)
+ck.check('unaveraged: s2/s0 = 0', s2u[interior], 0.0, tol=1e-6)
+ck.check('unaveraged: s3/s0 = -1 everywhere (same handedness)',
+         s3u[interior], -1.0)
 
-# The handedness agrees, which is what this check is for. It is asserted on
-# the median rather than pointwise because getMagPhase reflects a negative
-# phase where it should wrap it (#142), which flips the reported sign on about
-# a quarter of the nodes.
-ck.check('unaveraged: same handedness as averaged',
-         numpy.median(s3u[interior]), -1.0, tol=0)
-# Pin how bad #142 is, so that fixing it fails this line and says so. Tighten
-# the line above to pointwise and delete this one at that point.
-ck.check('#142: a quarter of nodes report the opposite sign',
-         numpy.mean(numpy.sign(s3u[interior]) != -1.0), 0.248, tol=5e-3)
+print('the two layouts agree on diagonal linear (P2 sign and wrap)')
+# Quarter-cycle phase offset (A_x = A_y = sin(carrier), so Atilde = (i, i))
+# exercises negative invcos - z2cyclic on both components and catches
+# phase-reflection flips in P2 as well as P3.
+diagEnv = numpy.full(NZH, 1j)
+_, _, s1da, s2da, s3da = stokes(fakeDump.envelopeDump(diagEnv, diagEnv, z2=z2))
+ck.check('averaged diagonal: s2/s0 = -1 everywhere', s2da, -1.0)
+diagUnavg = fakeDump.resolvedDump(numpy.sin(carrier), -numpy.sin(carrier),
+                                  z2=z2)
+magxd, phasexd = pp.getMagPhase(diagUnavg, RHO, 0, 0, 0)
+magyd, phaseyd = pp.getMagPhase(diagUnavg, RHO, 0, 0, 1)
+s0d = numpy.maximum(magxd**2 + magyd**2, 1e-99)
+s1du = (magxd**2 - magyd**2) / s0d
+s2du = 2 * magxd * magyd * numpy.cos(phasexd - phaseyd) / s0d
+s3du = 2 * magxd * magyd * numpy.sin(phasexd - phaseyd) / s0d
+ck.check('unaveraged diagonal: phase_x constant (3pi/2)',
+         phasexd[interior], 1.5 * numpy.pi, tol=1e-6)
+ck.check('unaveraged diagonal: phase_y constant (pi/2)',
+         phaseyd[interior], 0.5 * numpy.pi, tol=1e-6)
+ck.check('unaveraged diagonal: s1/s0 matches averaged',
+         s1du[interior], s1da[interior])
+ck.check('unaveraged diagonal: s2/s0 matches averaged pointwise',
+         s2du[interior], s2da[interior])
+ck.check('unaveraged diagonal: s3/s0 matches averaged pointwise',
+         s3du[interior], s3da[interior], tol=1e-6)
+
+print('the two layouts agree on elliptical at general grid-aligned phases')
+# Non-quarter-cycle phases (pi/6 and 5pi/6, multiples of 2pi/NPERWAVE so peaks
+# and troughs still land on grid nodes) avoid quarter-cycle symmetries and test
+# simultaneous non-zero P2 (= +1/2) and P3 (= +sqrt(3)/2, opposite handedness).
+phix = numpy.pi / 6.0
+phiy = 5.0 * numpy.pi / 6.0
+ellipAvg = fakeDump.envelopeDump(numpy.full(NZH, numpy.exp(-1j * phix)),
+                                 numpy.full(NZH, numpy.exp(-1j * phiy)),
+                                 z2=z2)
+_, _, s1ea, s2ea, s3ea = stokes(ellipAvg)
+ck.check('averaged elliptical: s2/s0 = +1/2', s2ea, 0.5)
+ck.check('averaged elliptical: s3/s0 = +sqrt(3)/2',
+         s3ea, numpy.sqrt(3.0) / 2.0)
+ellipUnavg = fakeDump.resolvedDump(numpy.cos(carrier + phix),
+                                   -numpy.cos(carrier + phiy), z2=z2)
+magxe, phasexe = pp.getMagPhase(ellipUnavg, RHO, 0, 0, 0)
+magye, phaseye = pp.getMagPhase(ellipUnavg, RHO, 0, 0, 1)
+s0e = numpy.maximum(magxe**2 + magye**2, 1e-99)
+s1eu = (magxe**2 - magye**2) / s0e
+s2eu = 2 * magxe * magye * numpy.cos(phasexe - phaseye) / s0e
+s3eu = 2 * magxe * magye * numpy.sin(phasexe - phaseye) / s0e
+ck.check('unaveraged elliptical: phase_x constant (pi/6)',
+         phasexe[interior], phix, tol=1e-6)
+ck.check('unaveraged elliptical: phase_y constant (11pi/6)',
+         phaseye[interior], phiy + numpy.pi, tol=1e-6)
+ck.check('unaveraged elliptical: s1/s0 matches averaged',
+         s1eu[interior], s1ea[interior])
+ck.check('unaveraged elliptical: s2/s0 matches averaged pointwise',
+         s2eu[interior], s2ea[interior], tol=1e-6)
+ck.check('unaveraged elliptical: s3/s0 matches averaged pointwise',
+         s3eu[interior], s3ea[interior], tol=1e-6)
 
 sys.exit(ck.report())
