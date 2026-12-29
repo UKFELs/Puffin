@@ -242,7 +242,7 @@ contains
 
 
       call setupMods(lattFile, taper, sRho, nSteps, sStepSize, fx, fy, &
-         sKBetaXSF_G, sKBetaYSF_G, ctx%frame)
+         sKBetaXSF_G, sKBetaYSF_G, zUndType, ctx%frame)
 
       if ((tProcInfo_G%qroot) .and. (ioutInfo_G > 0)) print*, "setup lattice"
 
