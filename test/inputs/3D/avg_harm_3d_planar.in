@@ -1,0 +1,46 @@
+!!!!!!!!!!!!!!  avg_harm_3d_planar: 3D averaged harmonic diffraction  !!!!!!!!!!!!!!
+!!
+!!  3D averaged-mode deck with 3rd and 5th harmonic bands (avgHarmonics = 3, 5)
+!!  and diffraction on (qDiffraction = .true.), taking the default global
+!!  diffraction path (global FFTW-MPI transform + spectral absorber).
+!!
+!!  41x41x48 temporal envelope mesh (transverse >= 33 nodes for the two 16-node
+!!  absorbing layers, UKFELs/Puffin#171; 48 = 2^4 * 3 z2 nodes, 24 per rank at
+!!  2 ranks, with lambdarPerCell = 1.0), 8 periods at 4 steps/period (32 steps,
+!!  zbar = 1.005). Plane-pole undulator drives B_x in h = 1, 3, 5 while B_y
+!!  stays identically zero in every band.
+!!
+!!  Goldens: see the regeneration note in testMPIIntegration3DAvgHarm.pf.in.
+!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+&MDATA
+ qOneD                  = .false.
+ qDiffraction           = .true.
+ q_noise                = .false.
+ qUndEnds               = .false.
+ iNumNodesX             = 41
+ iNumNodesY             = 41
+ sFModelLengthX         = 16.0
+ sFModelLengthY         = 16.0
+ sFModelLengthZ2        = 5.9
+ iRedNodesX             = 11
+ iRedNodesY             = 11
+ zundType               = 'planepole'
+ srho                   = 0.01
+ sux                    = 1.0
+ suy                    = 1.0
+ saw                    = 1.0
+ sgamma_r               = 100.0
+ lambda_w               = 0.04
+ stepsPerPeriod         = 4
+ nPeriods               = 8
+ beam_file              = 'inputs/3D/avg_harm_3d_beam.in'
+ seed_file              = 'inputs/3D/avg_harm_3d_seed_x.in'
+ iWriteNthSteps         = 100000
+ iWriteIntNthSteps      = 100000
+ qAveraged              = .true.
+ lambdarPerCell         = 1.0
+ avgHarmonics           = 3, 5
+ qMeasure               = .false.
+ /
