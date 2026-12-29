@@ -163,14 +163,14 @@ subroutine getBXfield(sx, sy, sz, bxj, und, frame)
     if (und%undulator_position == iUndStart_G) then
 
 !$OMP WORKSHARE
-      bxj = (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) * cos(szt)
+      bxj = (sZ - pi * frame%rho) / (4_wp * pi * frame%rho) * cos(szt)
 !$OMP END WORKSHARE
 
       if (sZ < pi * frame%rho) then
 !$OMP WORKSHARE
         bxj = 0.0_wp
 !$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
+      else if (sZ > 5_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bxj = cos(szt)
 !$OMP END WORKSHARE
@@ -181,11 +181,11 @@ subroutine getBXfield(sx, sy, sz, bxj, und, frame)
       szt = sZ - und%z_end_undulator
 
 !$OMP WORKSHARE
-      bxj =  - (szt - 7.0_wp * pi * frame%rho) / (6_wp * pi * frame%rho) * &
-               cos(szt / 2_wp / frame%rho)
+      bxj = (7.0_wp * pi * frame%rho - szt) / (4_wp * pi * frame%rho) * &
+            cos(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
 
-      if (sZt < pi * frame%rho) then
+      if (sZt < 3_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bxj = cos(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
@@ -217,14 +217,14 @@ subroutine getBXfield(sx, sy, sz, bxj, und, frame)
     if (und%undulator_position == iUndStart_G) then
 
 !$OMP WORKSHARE
-      bxj = und%fx * (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) * cos(szt)
+      bxj = und%fx * (sZ - pi * frame%rho) / (4_wp * pi * frame%rho) * cos(szt)
 !$OMP END WORKSHARE
 
       if (sZ < pi * frame%rho) then
 !$OMP WORKSHARE
         bxj = 0.0_wp
 !$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
+      else if (sZ > 5_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bxj = und%fx * cos(szt)
 !$OMP END WORKSHARE
@@ -235,11 +235,11 @@ subroutine getBXfield(sx, sy, sz, bxj, und, frame)
       szt = sZ - und%z_end_undulator
 
 !$OMP WORKSHARE
-      bxj =  -und%fx * (szt - 7.0_wp * pi * frame%rho) / (6_wp * pi * frame%rho) * &
-               cos(szt / 2_wp / frame%rho)
+      bxj = und%fx * (7.0_wp * pi * frame%rho - szt) / (4_wp * pi * frame%rho) * &
+            cos(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
 
-      if (sZt < pi * frame%rho) then
+      if (sZt < 3_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bxj = und%fx * cos(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
@@ -584,7 +584,7 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 ! ...from x-comp:
 
 !$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) &
+      bzj = - sqrt(frame%eta) / 2 / frame%rho * (sZ - pi * frame%rho) / (4_wp * pi * frame%rho) &
             * sx * sin(szt)
 !$OMP END WORKSHARE
 
@@ -592,7 +592,7 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 !$OMP WORKSHARE
         bzj = 0.0_wp
 !$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
+      else if (sZ > 5_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bzj = - sqrt(frame%eta) / 2 / frame%rho * sx * sin(szt)
 !$OMP END WORKSHARE
@@ -612,11 +612,11 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 ! ...from x-comp:
 
 !$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (szt - 7.0_wp * pi * frame%rho) / &
-              (6_wp * pi * frame%rho) * sx * sin(szt / 2_wp / frame%rho)
+      bzj = - sqrt(frame%eta) / 2 / frame%rho * (7.0_wp * pi * frame%rho - szt) / &
+              (4_wp * pi * frame%rho) * sx * sin(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
 
-      if (szt < pi * frame%rho) then
+      if (szt < 3_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bzj = - sqrt(frame%eta) / 2 / frame%rho * sx * sin(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
@@ -660,7 +660,7 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 ! ...from x-comp:
 
 !$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) &
+      bzj = - sqrt(frame%eta) / 2 / frame%rho * (sZ - pi * frame%rho) / (4_wp * pi * frame%rho) &
             * und%fx * sx * sin(szt)
 !$OMP END WORKSHARE
 
@@ -668,7 +668,7 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 !$OMP WORKSHARE
         bzj = 0.0_wp
 !$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
+      else if (sZ > 5_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bzj = - sqrt(frame%eta) / 2 / frame%rho * und%fx * sx * sin(szt)
 !$OMP END WORKSHARE
@@ -688,11 +688,11 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 ! ...from x-comp:
 
 !$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (szt - 7.0_wp * pi * frame%rho) / &
-              (6_wp * pi * frame%rho) * und%fx * sx * sin(szt / 2_wp / frame%rho)
+      bzj = - sqrt(frame%eta) / 2 / frame%rho * (7.0_wp * pi * frame%rho - szt) / &
+              (4_wp * pi * frame%rho) * und%fx * sx * sin(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
 
-      if (szt < pi * frame%rho) then
+      if (szt < 3_wp * pi * frame%rho) then
 !$OMP WORKSHARE
         bzj = - sqrt(frame%eta) / 2 / frame%rho * und%fx * sx * sin(szt / 2_wp / frame%rho)
 !$OMP END WORKSHARE
