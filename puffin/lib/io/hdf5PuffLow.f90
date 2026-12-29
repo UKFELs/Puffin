@@ -28,7 +28,8 @@ use GlobalTypes, only: tSimulationContext
 implicit none (type, external)
 private
 
-public :: addh5derivedvariable, addh5stringattribute, integertostring, iStep, write1dlimgrp, &
+public :: addh5derivedvariable, addh5floatattribute, addh5integerattribute, &
+           addh5stringattribute, integertostring, iStep, write1dlimgrp, &
            write1duniformmesh, write3dlimgrp, write3duniformmesh, writecommonatts, writeh5runinfo, &
            writeh5timegroup
 

@@ -955,7 +955,7 @@ Every Puffin dump - field, electron and integrated - records in its {\tt /runInf
 \item {\tt pperpMeaning} - whether the electron $p_x$, $p_y$ columns carry the undulator quiver or only their slow, betatron part.
 \end{itemize}
 
-The plotting utilities in {\tt utilities/pyPlotting/} read these. In averaged mode they label the field as an envelope, plot spectra about the carrier rather than absolutely, and mark the band the envelope mesh can represent; power and intensity are numerically unchanged, since $|B_x|^2 + |B_y|^2$ is by construction the period average of $|A_\bot|^2$. They do not yet separate the harmonic bands: {\tt /power} and {\tt /Intensity} sum every band, and the field viewers show the fundamental.
+The plotting utilities in {\tt utilities/pyPlotting/} read these. In averaged mode they label the field as an envelope, plot spectra about the carrier rather than absolutely, and mark the band the envelope mesh can represent; power and intensity are numerically unchanged, since $|B_x|^2 + |B_y|^2$ is by construction the period average of $|A_\bot|^2$. When {\bf avgHarmonics} adds extra harmonic bands, the integrated files keep {\tt /power}, {\tt /powerSI}, {\tt /Intensity} and {\tt /IntensitySI} as the total across all bands, and also write per-band datasets {\tt power\_h$h$}, {\tt powerSI\_h$h$} (and {\tt Intensity\_h$h$}, {\tt IntensitySI\_h$h$} in 1D) for each band $h$ (summing $x$ and $y$), each carrying {\tt bandHarmonic} and {\tt bandFreq} attributes. Without extra bands, nothing extra is written. The field viewers overlay these per-band power curves alongside the total when present.
 
 \subsection{Full Magnetic Undulator Field Analytic Description}
 

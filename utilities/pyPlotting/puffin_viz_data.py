@@ -6,6 +6,7 @@ this is about turning what Puffin wrote into the number a plot should show,
 and getting it wrong is a correctness bug rather than a cosmetic one.
 """
 
+import re
 import numpy as np
 
 C0 = 2.99792458e8
@@ -75,6 +76,40 @@ def band_edges(attrs):
         return None
     half = 0.5 / lambdar_per_cell(attrs)
     return (1.0 - half, 1.0 + half)
+
+
+def band_power_datasets(h5file, base_key='powerSI'):
+    """Per-band integrated datasets matching `<base_key>_h<N>`, sorted by band.
+
+    Returns a list of `(harm, freq, key)` tuples, e.g.
+    `[(1, 1.0, 'powerSI_h1'), (3, 3.0, 'powerSI_h3'), ...]`.
+    Reads `bandHarmonic` and `bandFreq` attributes from each dataset when
+    present, falling back to the integer suffix on the dataset name.
+    Returns an empty list when no per-band datasets are present (unaveraged
+    or fundamental-only averaged runs).
+    """
+    pat = re.compile(r'^' + re.escape(base_key) + r'_h(\d+)$')
+    bands = []
+    for key in h5file.keys():
+        m = pat.match(key)
+        if not m:
+            continue
+        fallback = int(m.group(1))
+        dset = h5file[key]
+        attrs = getattr(dset, 'attrs', {})
+        harm = int(attrs['bandHarmonic']) if 'bandHarmonic' in attrs else fallback
+        freq = float(attrs['bandFreq']) if 'bandFreq' in attrs else float(harm)
+        bands.append((harm, freq, key))
+    bands.sort(key=lambda item: (item[0], item[1], item[2]))
+    return bands
+
+
+def band_label(harm, freq=None):
+    """Short legend label for one harmonic band."""
+    harm = int(harm)
+    if freq is not None and not np.isclose(float(freq), float(harm), rtol=1e-6, atol=1e-9):
+        return f'h = {harm} ({float(freq):g} ωᵣ)'
+    return f'h = {harm}'
 
 
 def reconstruct_resolved(ar, ai, attrs, upsample=16):

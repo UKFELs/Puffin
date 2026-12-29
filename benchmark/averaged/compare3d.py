@@ -151,6 +151,32 @@ def total_power(d, k):
     return sum(read_ds(p, "/power")) * dz2_of(p)
 
 
+def int_band_harmonics(path):
+    """Harmonic numbers of per-band /power_h* datasets in an integrated file."""
+    out = subprocess.run(["h5dump", "-n", path], check=True,
+                         stdout=subprocess.PIPE).stdout.decode()
+    return sorted(int(m) for m in re.findall(r"^\s*dataset\s+/power_h(\d+)\s*$", out, re.M))
+
+
+def band_power(d, k, h):
+    """sum(/power_h<h>) * dz2 for one harmonic band."""
+    p = os.path.join(d, "run_integrated_%d.h5" % k)
+    return sum(read_ds(p, "/power_h%d" % h)) * dz2_of(p)
+
+
+def band_series(avg):
+    """(harmonics, [(zbar, total_power, {h: band_power})]) if per-band datasets exist."""
+    ks = last_index(avg, "integrated")
+    if not ks:
+        return [], []
+    harms = int_band_harmonics(os.path.join(avg, "run_integrated_%d.h5" % ks[-1]))
+    if len(harms) <= 1:
+        return [], []
+    rows = [(zbar(avg, k), total_power(avg, k), {h: band_power(avg, k, h) for h in harms})
+            for k in ks]
+    return harms, rows
+
+
 def weighted(d, k, ds):
     """Current-weighted mean of a per-slice dataset."""
     p = os.path.join(d, "run_integrated_%d.h5" % k)
@@ -259,6 +285,18 @@ def main():
         print("  averaged mode carries only the resonant helicity, so a linear")
         print("  seed on a helical undulator starts it at half the power.")
 
+    harms, bseries = band_series(avg)
+    if harms:
+        ptot_a = res["power"][1]
+        print()
+        print("  averaged per-band integrated power at final write")
+        print("  %-12s %-14s %s" % ("band", "power", "% of avg total"))
+        _, _, bfinal = bseries[-1]
+        for h in harms:
+            pb = bfinal[h]
+            pct = 100.0 * pb / ptot_a if ptot_a else float("nan")
+            print("  h=%-10d %-14.6e %.4f" % (h, pb, pct))
+
     if series:
         print()
         print("  %-9s %-12s %-12s %-9s %-12s %-12s %s"
@@ -267,6 +305,15 @@ def main():
             print("  %-9.3f %-12.4e %-12.4e %-9.4f %-12.4e %-12.4e %.4f"
                   % (z, pp, pa, pa / pp if pp else float("nan"),
                      bp, ba, ba / bp if bp else float("nan")))
+
+    if bseries:
+        print()
+        print("  averaged per-band integrated power vs zbar")
+        print("  %-9s %-12s" % ("zbar", "P total")
+              + "".join(" %-12s" % ("h=%d" % h) for h in harms))
+        for z, pt, bp in bseries[:: max(1, len(bseries) // 12)] + [bseries[-1]]:
+            print("  %-9.3f %-12.4e" % (z, pt)
+                  + "".join(" %-12.4e" % bp[h] for h in harms))
 
 
 if __name__ == "__main__":

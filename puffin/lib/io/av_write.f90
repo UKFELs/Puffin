@@ -45,18 +45,23 @@ contains
 !> 1D mesh at nodes equal to the nodes in z2 of the radiation field mesh.
 !> So e.g. the power node separation is sLengthOfElmZ2_G.
 
-   subroutine gPowerP(power, field)
+   subroutine gPowerP(power, field, band_power)
 
       implicit none (type, external)
 
       real(kind=wp), intent(out) :: power(:)  !< Returned power array
       type(tFieldValues), intent(in) :: field  !< Field data and its decomposition
+      real(kind=wp), intent(out), optional :: band_power(:,:)
+         !< Per-band power (z2, band), summing each band's (x, y) Cartesian pair
       real(kind=wp), allocatable :: fr_power(:), &  !< Power in 'front' field section
          bk_power(:), &  !< Power in 'back' field section
          ac_power(:), &  !< Power in 'active' field section
+         fr_bpow(:,:), & !< Per-band power in 'front' section
+         bk_bpow(:,:), & !< Per-band power in 'back' section
+         ac_bpow(:,:), & !< Per-band power in 'active' section
          pow_c(:)        !< One component's contribution
 
-      integer(kind=ip) :: ic
+      integer(kind=ip) :: ic, ib, nBands
 
       allocate(ac_power(field%mainlen), fr_power(field%tlflen4arr), bk_power(field%tlelen4arr))
 
@@ -72,17 +77,37 @@ contains
 !     with no further factor. Harmonic bands, if carried, are summed in too:
 !     products of bands at different carriers average to zero, so the total is
 !     the cycle-averaged |A_perp|^2 of all of them together.
+!
+!     When band_power is present, each component ic also accumulates into its
+!     band ib = (ic + 1) / 2 (the Cartesian (x, y) pair at 2*ib-1 and 2*ib),
+!     while total power keeps its exact per-component summation order.
 
       fr_power = 0.0_wp
       ac_power = 0.0_wp
       bk_power = 0.0_wp
 
+      nBands = 0_ip
+      if (present(band_power)) then
+         nBands = size(band_power, 2, kind=ip)
+         allocate(ac_bpow(field%mainlen, nBands), &
+                  fr_bpow(field%tlflen4arr, nBands), &
+                  bk_bpow(field%tlelen4arr, nBands))
+         fr_bpow = 0.0_wp
+         ac_bpow = 0.0_wp
+         bk_bpow = 0.0_wp
+      end if
+
       do ic = 1, field%nEnv
+
+        ib = (ic + 1_ip) / 2_ip
 
         if ((field%ffe_GGG > 0) .and. (field%tlflen > 0) ) then
            allocate(pow_c(field%tlflen4arr))
            call gPower(field%fr_r(:,ic), field%fr_i(:,ic), pow_c)
            fr_power = fr_power + pow_c
+           if (present(band_power) .and. (ib <= nBands)) then
+              fr_bpow(:,ib) = fr_bpow(:,ib) + pow_c
+           end if
            deallocate(pow_c)
         end if
 
@@ -90,18 +115,32 @@ contains
         call gPower(field%ac_r(1:field%mainlen*ntrnds_G, ic), &
                     field%ac_i(1:field%mainlen*ntrnds_G, ic), pow_c)
         ac_power = ac_power + pow_c
+        if (present(band_power) .and. (ib <= nBands)) then
+           ac_bpow(:,ib) = ac_bpow(:,ib) + pow_c
+        end if
         deallocate(pow_c)
 
         if ((field%ees_GGG < nz2_G) .and. (field%tlelen > 0) ) then
            allocate(pow_c(field%tlelen4arr))
            call gPower(field%bk_r(:,ic), field%bk_i(:,ic), pow_c)
            bk_power = bk_power + pow_c
+           if (present(band_power) .and. (ib <= nBands)) then
+              bk_bpow(:,ib) = bk_bpow(:,ib) + pow_c
+           end if
            deallocate(pow_c)
         end if
 
       end do
 
       call UpdateGlobalPow(fr_power, ac_power, bk_power, power, field)
+
+      if (present(band_power)) then
+         do ib = 1_ip, nBands
+            call UpdateGlobalPow(fr_bpow(:,ib), ac_bpow(:,ib), bk_bpow(:,ib), &
+                                 band_power(:,ib), field)
+         end do
+         deallocate(fr_bpow, ac_bpow, bk_bpow)
+      end if
 
       deallocate(fr_power, ac_power, bk_power)
    end subroutine gPowerP

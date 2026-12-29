@@ -36,6 +36,7 @@ contains
 
     real(kind=wp), intent(in) :: sZ, sZ_loc  !< zbar and local zbar for current module
     real(kind=wp), dimension(NZ2_G) :: power !<power data (called here)
+    real(kind=wp), allocatable :: band_power(:,:) !< per-band power (z2, band)
     real(kind=wp), dimension(NZ2_G) :: wrFArray
     real(kind=wp), dimension(npts_I_G) :: Iarray !< current data (called here)
     type(cArraySegment), intent(inout) :: tArrayA(:), tArrayE(:), tArrayZ
@@ -54,7 +55,9 @@ contains
     real(kind=wp) :: time,stime,ftime !<Simulation time, calcualted here
     real(kind=wp) :: PowScale !< Scaling factor for power
     integer(kind=ip) :: ic, icr, ici, inew !< field component, its two dataset slots, create flag
+    integer(kind=ip) :: ib, nBands !< harmonic band index and count (>1 only when extra bands exist)
     character(8) :: cSfx !< per-component dataset-name suffix, empty with one component
+    character(16) :: bSfx !< per-band dataset-name suffix, e.g. _h1, _h3
     error = 0
     slicetrim=(4*pi*ctx%frame%rho*nslices)-ctx%mesh%dz2*ctx%mesh%nz2
 
@@ -274,7 +277,17 @@ contains
     if (qWriteInt) then
 
 ! These call requires all ranks to participate
-      call gPowerP(power, ctx%field)
+      nBands = 0_ip
+      if (ctx%flags%period_averaged .and. allocated(ctx%field%band)) then
+        if (size(ctx%field%band) > 1) nBands = size(ctx%field%band, kind=ip)
+      end if
+
+      if (nBands > 1_ip) then
+        allocate(band_power(NZ2_G, nBands))
+        call gPowerP(power, ctx%field, band_power)
+      else
+        call gPowerP(power, ctx%field)
+      end if
       call getCurr(dz2_I_G, Iarray, ctx%frame)
       call getSliceTwiss(nslices,slicetrim,aveX,aveY,avePX,avePY, &
         sdX,sdY,sdpx,sdpy,eX,eY,ax,ay,bx,by,aveGamma,aveDgamma, &
@@ -325,6 +338,60 @@ contains
 
           call addH5Field1DFloat(wrFArray, "powerSI", "intFieldMeshSI", &
                                 "ct-z (m), Power (W)", time, sz_loc, iL, error, ctx)
+
+        end if
+
+!       In averaged mode with harmonic bands (avgHarmonics), also write each
+!       band's own power/intensity (summing its x and y envelopes) alongside
+!       the total above. Without extra bands, nothing extra is written so the
+!       integrated file stays bit-identical to fundamental-only / unaveraged.
+
+        if (nBands > 1_ip) then
+
+          do ib = 1_ip, nBands
+
+            write(bSfx, '("_h", i0)') ctx%field%band(ib)%harm
+
+            if (qOneD_G) then
+
+              call addH5Field1DFloat(band_power(:,ib), "Intensity"//trim(bSfx), &
+                                    "intFieldMeshSc", "z2, Intensity (Scaled)", &
+                                    time, sz_loc, iL, error, ctx, ctx%field%band(ib))
+
+              wrFArray = band_power(:,ib) * powScale / ctx%frame%gain_length / &
+                         ctx%frame%cooperation_length
+
+              call addH5Field1DFloat(wrFArray, "IntensitySI"//trim(bSfx), &
+                                    "intFieldMeshSI", "ct-z (m), Intensity (Wm-2)", &
+                                    time, sz_loc, iL, error, ctx, ctx%field%band(ib))
+
+              wrFArray = band_power(:,ib) * ata_G
+
+              call addH5Field1DFloat(wrFArray, "power"//trim(bSfx), &
+                                    "intFieldMeshSc", "z2, Power (Scaled)", &
+                                    time, sz_loc, iL, error, ctx, ctx%field%band(ib))
+
+              wrFArray = band_power(:,ib) * powScale * ata_G
+
+              call addH5Field1DFloat(wrFArray, "powerSI"//trim(bSfx), &
+                                    "intFieldMeshSI", "ct-z (m), Power (W)", &
+                                    time, sz_loc, iL, error, ctx, ctx%field%band(ib))
+
+            else
+
+              call addH5Field1DFloat(band_power(:,ib), "power"//trim(bSfx), &
+                                    "intFieldMeshSc", "z2, Power (Scaled)", &
+                                    time, sz_loc, iL, error, ctx, ctx%field%band(ib))
+
+              wrFArray = band_power(:,ib) * powScale
+
+              call addH5Field1DFloat(wrFArray, "powerSI"//trim(bSfx), &
+                                    "intFieldMeshSI", "ct-z (m), Power (W)", &
+                                    time, sz_loc, iL, error, ctx, ctx%field%band(ib))
+
+            end if
+
+          end do
 
         end if
 
@@ -525,6 +592,8 @@ contains
 !       NOT YET IMPLEMENTED
 
       end if
+
+      if (allocated(band_power)) deallocate(band_power)
 
     end if
 

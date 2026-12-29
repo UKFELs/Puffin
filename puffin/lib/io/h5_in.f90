@@ -15,7 +15,7 @@ use parBeam, only: divmps
 use paraField, only: getlocalfieldindices
 use HDF5, only: h5aclose_f, h5aopen_f, H5Aopen_name_f, h5aread_f, h5close_f, h5dclose_f, &
   h5Dget_space_f, h5dget_type_f, h5dopen_f, h5dread_f, H5F_ACC_RDONLY_F, h5fclose_F, &
-  h5fopen_f, h5gclose_f, h5gopen_f, h5open_f, H5P_DATASET_XFER_F, H5P_FILE_ACCESS_F, &
+  h5fopen_f, h5gclose_f, h5gopen_f, h5lexists_f, h5open_f, H5P_DATASET_XFER_F, H5P_FILE_ACCESS_F, &
   h5pclose_f, h5pcreate_f, &
   H5S_SELECT_SET_F, h5sclose_f, h5screate_simple_f, h5Sget_simple_extent_dims_f, &
   h5Sget_simple_extent_ndims_f, h5sselect_hyperslab_f, H5T_FLOAT_F, H5T_NATIVE_DOUBLE, &
@@ -28,7 +28,8 @@ implicit none (type, external)
 private
 
 public :: getH5DatasetLength1D, getMacroparticleCount, getNX, getNY, getNZ2, getWriteStep, &
-           readH5BeamDataOntoRootProcess, readH5Dataset1DOntoRootProcess, &
+           h5DatasetExists, readH5BeamDataOntoRootProcess, readH5DatasetFloatAttrOntoRoot, &
+           readH5DatasetIntAttrOntoRoot, readH5Dataset1DOntoRootProcess, &
            readh5beamfile, readH5FieldDataOntoRootProcess, readH5FieldDataOntoRootProcess3D, &
            readh5fieldfilesingledump
 
@@ -1377,6 +1378,85 @@ contains
     call h5tclose_f(atype_id, error)
 
   end subroutine readH5FloatAttribute
+
+
+!> Return whether a named dataset exists at the root of an HDF5 file.
+!! Returns .false. on non-root ranks.
+
+  function h5DatasetExists(zFile, dsetName) result(exists)
+
+    character(*), intent(in) :: zFile, dsetName
+    logical :: exists
+    integer(HID_T) :: file_id
+    character(1024_IP) :: filename
+    integer :: error
+
+    filename = zFile
+    exists = .false.
+
+    if (tProcInfo_G%qRoot) then
+      call h5open_f(error)
+      call h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, error)
+      call h5lexists_f(file_id, dsetName, exists, error)
+      call h5fclose_f(file_id, error)
+      call h5close_f(error)
+    end if
+
+  end function h5DatasetExists
+
+
+!> Read a scalar integer attribute from a named dataset on the root rank.
+!! Returns 0 on non-root ranks.
+
+  function readH5DatasetIntAttrOntoRoot(zFile, dsetName, attrName) result(val)
+
+    character(*), intent(in) :: zFile, dsetName, attrName
+    integer(kind=ip) :: val
+    integer(HID_T) :: file_id, dset_id
+    character(1024_IP) :: filename
+    integer :: error
+
+    filename = zFile
+    val = 0_ip
+
+    if (tProcInfo_G%qRoot) then
+      call h5open_f(error)
+      call h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, error)
+      call h5dopen_f(file_id, dsetName, dset_id, error)
+      call readH5IntegerAttribute(dset_id, attrName, val)
+      call h5dclose_f(dset_id, error)
+      call h5fclose_f(file_id, error)
+      call h5close_f(error)
+    end if
+
+  end function readH5DatasetIntAttrOntoRoot
+
+
+!> Read a scalar floating-point attribute from a named dataset on the root rank.
+!! Returns 0.0 on non-root ranks.
+
+  function readH5DatasetFloatAttrOntoRoot(zFile, dsetName, attrName) result(val)
+
+    character(*), intent(in) :: zFile, dsetName, attrName
+    real(kind=wp) :: val
+    integer(HID_T) :: file_id, dset_id
+    character(1024_IP) :: filename
+    integer :: error
+
+    filename = zFile
+    val = 0.0_wp
+
+    if (tProcInfo_G%qRoot) then
+      call h5open_f(error)
+      call h5fopen_f(filename, H5F_ACC_RDONLY_F, file_id, error)
+      call h5dopen_f(file_id, dsetName, dset_id, error)
+      call readH5FloatAttribute(dset_id, attrName, val)
+      call h5dclose_f(dset_id, error)
+      call h5fclose_f(file_id, error)
+      call h5close_f(error)
+    end if
+
+  end function readH5DatasetFloatAttrOntoRoot
 
 
 end module H5in

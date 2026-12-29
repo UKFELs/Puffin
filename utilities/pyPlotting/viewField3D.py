@@ -117,6 +117,8 @@ int_files = sorted(
     key=step_num)
 
 pow_z, pow_W = [], []
+band_meta = []
+band_pow_W = {}
 if int_files:
     print(f'Loading power curve from {len(int_files)} integrated files...',
           end=' ', flush=True)
@@ -125,14 +127,27 @@ if int_files:
         with h5py.File(p, 'r') as f:
             pow_attrs = dict(f['runInfo'].attrs)
             pow_z.append(float(pow_attrs['zTotal']))
+            if not band_meta:
+                bds = pvd.band_power_datasets(f, 'powerSI')
+                band_meta = [(h, fr, key) for h, fr, key in bds]
+                for h, _, _ in band_meta:
+                    band_pow_W[h] = []
             # mean over z2 on a periodic mesh, peak on a temporal one — see
             # puffin_viz_data.reduce_power
             pow_W.append(pvd.reduce_power(f['powerSI'][()], pow_attrs)[0])
+            for h, _, key in band_meta:
+                if key in f:
+                    band_pow_W[h].append(pvd.reduce_power(f[key][()], pow_attrs)[0])
+                else:
+                    band_pow_W[h].append(np.nan)
     pow_z = np.array(pow_z)
     # Zero power (the seed dump before any gain) has no place on a log axis:
     # semilogy drops it silently, but it still drags the data minimum to 0 and
     # breaks any range test downstream. Mask it, as the bokeh viewers do.
     pow_W = np.where(np.array(pow_W) > 0, pow_W, np.nan)
+    for h, _, _ in band_meta:
+        arr = np.array(band_pow_W[h])
+        band_pow_W[h] = np.where(arr > 0, arr, np.nan)
     print('done')
 else:
     print('No integrated files found — power curve unavailable')
@@ -222,7 +237,14 @@ for ax in (ax_field, ax_intens):
 # ── power vs z plot ───────────────────────────────────────────────────────────
 
 if has_power:
-    ax_power.semilogy(pow_z, pow_W, color=T['field'], lw=2.0)
+    ax_power.semilogy(pow_z, pow_W, color=T['field'], lw=2.0,
+                      label=('Total' if band_meta else None))
+    if band_meta:
+        bcols = pvt.band_palette(T)
+        for bi, (h, fr, _) in enumerate(band_meta):
+            ax_power.semilogy(pow_z, band_pow_W[h], color=bcols[bi % len(bcols)],
+                              lw=1.4, ls='--', label=pvd.band_label(h, fr))
+        ax_power.legend(fontsize=8, loc='best', frameon=False)
     ax_power.set_xlabel('z (m)')
     ax_power.set_ylabel(pvd.power_axis_label(pow_attrs))
     ax_power.set_title(pvd.power_title(pow_attrs))

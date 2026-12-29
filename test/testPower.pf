@@ -27,7 +27,7 @@ module testPower
   use pFUnit
   use puffin_kinds
   use GlobalTypes, only: tFieldValues
-  use avwrite, only: gPowerP
+  use avwrite, only: gPowerP, initPowerCalc
 
   implicit none
 
@@ -197,5 +197,142 @@ contains
     call freeField(field)
 
   end subroutine testAvgPowerSumsCartesianComponents
+
+
+  !> Averaged with harmonic bands (1D): per-band power sums the x and y
+  !! envelopes of each band separately, the band powers sum to the total,
+  !! and requesting band_power leaves the total bit-identical to calling
+  !! gPowerP without it.
+
+  @test
+  subroutine testAvgPowerPerBand1D()
+
+    type(tFieldValues) :: field
+    integer(kind=ip) :: j, ib
+    real(kind=wp) :: power(nn), powerOnly(nn), bandPow(nn, 3), expBand(nn, 3)
+
+    call makeField(field, 6_ip)
+    field%nEnv = 6_ip
+
+    do ib = 1_ip, 3_ip
+      do j = 1_ip, nn
+        field%ac_r(j, 2_ip*ib - 1_ip) = 0.2_wp * ib * cos(0.3_wp * j + ib)
+        field%ac_i(j, 2_ip*ib - 1_ip) = 0.15_wp * ib * sin(0.5_wp * j + 0.2_wp * ib)
+        field%ac_r(j, 2_ip*ib)        = 0.1_wp * ib * sin(0.7_wp * j + ib)
+        field%ac_i(j, 2_ip*ib)        = -0.05_wp * ib * cos(0.4_wp * j)
+      end do
+      expBand(:, ib) = field%ac_r(:, 2_ip*ib - 1_ip)**2 + field%ac_i(:, 2_ip*ib - 1_ip)**2 &
+                     + field%ac_r(:, 2_ip*ib)**2        + field%ac_i(:, 2_ip*ib)**2
+    end do
+
+    call gPowerP(powerOnly, field)
+    call gPowerP(power, field, bandPow)
+
+!   Total power is bit-identical whether band_power is requested or not.
+
+    @assertTrue(all(power == powerOnly))
+
+!   Each band matches |B_x^(b)|^2 + |B_y^(b)|^2 and they sum to the total.
+
+    do ib = 1_ip, 3_ip
+      @assertEqual(0.0_wp, maxval(abs(bandPow(:, ib) - expBand(:, ib))), 1.0e-14_wp)
+    end do
+    @assertEqual(0.0_wp, maxval(abs(sum(bandPow, dim=2) - power)), 1.0e-14_wp)
+
+!   Undriven components past nEnv stay at zero in both total and band_power.
+
+    field%nEnv = 4_ip
+    call gPowerP(power, field, bandPow)
+    @assertEqual(0.0_wp, maxval(abs(bandPow(:, 1) - expBand(:, 1))), 1.0e-14_wp)
+    @assertEqual(0.0_wp, maxval(abs(bandPow(:, 2) - expBand(:, 2))), 1.0e-14_wp)
+    @assertEqual(0.0_wp, maxval(abs(bandPow(:, 3))), 1.0e-14_wp)
+    @assertEqual(0.0_wp, maxval(abs(sum(bandPow, dim=2) - power)), 1.0e-14_wp)
+
+    call freeField(field)
+
+  end subroutine testAvgPowerPerBand1D
+
+
+  !> Averaged with harmonic bands (3D): per-band transverse integration matches
+  !! independent single-band integration and sums to total power.
+
+  @test
+  subroutine testAvgPowerPerBand3D()
+
+    use globals, only: NX_G, NY_G, NZ2_G, ntrnds_G, sLengthOfElmX_G, sLengthOfElmY_G
+    use puffin_mpiInfo, only: tProcInfo_G
+
+    type(tFieldValues) :: field, single
+    integer(kind=ip), parameter :: nx = 3_ip, ny = 3_ip, nz = 5_ip, ntr = nx * ny
+    integer(kind=ip) :: j, ic, ib
+    real(kind=wp) :: power(nz), powerOnly(nz), bandPow(nz, 2), refBand(nz)
+
+    NX_G = nx
+    NY_G = ny
+    NZ2_G = nz
+    ntrnds_G = ntr
+    sLengthOfElmX_G = 0.5_wp
+    sLengthOfElmY_G = 0.4_wp
+    tProcInfo_G%rank = 0
+    tProcInfo_G%size = 1
+    call initPowerCalc()
+
+    field%nComp = 4_ip
+    field%nEnv = 4_ip
+    field%mainlen = nz
+    field%tlflen = 0_ip
+    field%tlelen = 0_ip
+    field%tlflen4arr = 1_ip
+    field%tlelen4arr = 1_ip
+    field%ffs_GGG = 0_ip
+    field%ffe_GGG = 0_ip
+    field%ees_GGG = nz
+    field%eee_GGG = nz
+    field%fz2_GGG = 1_ip
+    field%ez2_GGG = nz
+    field%qUnique = .false.
+
+    allocate(field%ac_r(nz * ntr, 4), field%ac_i(nz * ntr, 4))
+    allocate(field%fr_r(ntr, 4), field%fr_i(ntr, 4))
+    allocate(field%bk_r(ntr, 4), field%bk_i(ntr, 4))
+    field%fr_r = 0.0_wp; field%fr_i = 0.0_wp
+    field%bk_r = 0.0_wp; field%bk_i = 0.0_wp
+
+    do ic = 1_ip, 4_ip
+      do j = 1_ip, nz * ntr
+        field%ac_r(j, ic) = 0.1_wp * ic * cos(0.25_wp * j + ic)
+        field%ac_i(j, ic) = 0.08_wp * ic * sin(0.35_wp * j - ic)
+      end do
+    end do
+
+    call gPowerP(powerOnly, field)
+    call gPowerP(power, field, bandPow)
+
+    @assertTrue(all(power == powerOnly))
+    @assertEqual(0.0_wp, maxval(abs(sum(bandPow, dim=2) - power)), 1.0e-13_wp)
+
+!   Check each band against a 2-component field holding only that band.
+
+    single = field
+    single%nComp = 2_ip
+    single%nEnv = 2_ip
+    deallocate(single%ac_r, single%ac_i, single%fr_r, single%fr_i, single%bk_r, single%bk_i)
+    allocate(single%ac_r(nz * ntr, 2), single%ac_i(nz * ntr, 2))
+    allocate(single%fr_r(ntr, 2), single%fr_i(ntr, 2))
+    allocate(single%bk_r(ntr, 2), single%bk_i(ntr, 2))
+    single%fr_r = 0.0_wp; single%fr_i = 0.0_wp
+    single%bk_r = 0.0_wp; single%bk_i = 0.0_wp
+
+    do ib = 1_ip, 2_ip
+      single%ac_r(:, 1:2) = field%ac_r(:, 2_ip*ib - 1_ip:2_ip*ib)
+      single%ac_i(:, 1:2) = field%ac_i(:, 2_ip*ib - 1_ip:2_ip*ib)
+      call gPowerP(refBand, single)
+      @assertEqual(0.0_wp, maxval(abs(bandPow(:, ib) - refBand)), 1.0e-14_wp)
+    end do
+
+    call freeField(single)
+    call freeField(field)
+
+  end subroutine testAvgPowerPerBand3D
 
 end module testPower

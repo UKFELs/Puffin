@@ -28,7 +28,7 @@ iav = 1
 ipeak = 2
 icycav = 3
 
-def getEnFromInt(h5fname, qScale = None):
+def getEnFromInt(h5fname, qScale = None, harm = None):
 
     mdata = fdata(h5fname)
 
@@ -43,8 +43,10 @@ def getEnFromInt(h5fname, qScale = None):
     xaxis = (np.arange(0, mdata.vars.nx)) * mdata.vars.dxbar
     yaxis = (np.arange(0, mdata.vars.ny)) * mdata.vars.dybar
 
-    power = getIntData(h5fname, 'powerSI', irtype = itemp)
+    dset = 'powerSI' if harm is None else 'powerSI_h%d' % int(harm)
+    power = getIntData(h5fname, dset, irtype = itemp)
 
-    energy = np.trapz(power, x = taxis)
+    _trapz = getattr(np, 'trapezoid', None) or np.trapz
+    energy = _trapz(power, x = taxis)
 
     return energy

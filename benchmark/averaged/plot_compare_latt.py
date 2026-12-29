@@ -205,9 +205,32 @@ def band_shares(f, a, harms, fold):
 
 
 def band_history(d, harms, fold):
-    """(z, {h: W}) at every /aperp write: band share times mid-pulse powerSI."""
+    """(z, {h: W}) per harmonic band.
+
+    When the run's integrated files already carry per-band powerSI_h<h>
+    datasets (averaged mode with avgHarmonics), read them directly at every
+    integrated write - giving the full z history even in 3D without needing
+    /aperp writes.  Otherwise fall back to band share from every /aperp write
+    times mid-pulse powerSI.
+    """
+    int_files = files(d, "integrated")
+    with h5py.File(int_files[-1], "r") as h:
+        a = dict(h["runInfo"].attrs)
+        direct = pvd.is_averaged(a) and all(("powerSI_h%d" % k) in h for k in harms)
+    if direct:
+        z, P = [], {k: [] for k in harms}
+        for fi in int_files:
+            with h5py.File(fi, "r") as h:
+                zt = round(float(h["runInfo"].attrs["zTotal"]), 6)
+                if zt == 0.0:
+                    continue
+                z.append(zt)
+                for k in harms:
+                    P[k].append(np.mean(mid(h["powerSI_h%d" % k][()])))
+        return np.array(z), {k: np.array(v) for k, v in P.items()}
+
     ints = {}
-    for fi in files(d, "integrated"):
+    for fi in int_files:
         with h5py.File(fi, "r") as h:
             ints[round(float(h["runInfo"].attrs["zTotal"]), 6)] = np.mean(mid(h["powerSI"][()]))
     z, P = [], {h: [] for h in harms}

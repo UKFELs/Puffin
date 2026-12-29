@@ -28,7 +28,7 @@ iav = 1
 ipeak = 2
 icycav = 3
 
-def getPowFromInt(h5fname, cfr=None, dfr=None, irtype = 0, qScale = None):
+def getPowFromInt(h5fname, cfr=None, dfr=None, irtype = 0, qScale = None, harm = None):
 
     mdata = fdata(h5fname)
 
@@ -41,6 +41,7 @@ def getPowFromInt(h5fname, cfr=None, dfr=None, irtype = 0, qScale = None):
     xaxis = (np.arange(0, mdata.vars.nx)) * mdata.vars.dxbar
     yaxis = (np.arange(0, mdata.vars.ny)) * mdata.vars.dybar
 
-    power = getIntData(h5fname, 'powerSI', irtype = irtype)
+    dset = 'powerSI' if harm is None else 'powerSI_h%d' % int(harm)
+    power = getIntData(h5fname, dset, irtype = irtype)
 
     return power

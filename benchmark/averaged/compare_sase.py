@@ -69,9 +69,11 @@ transform is a radix-2 FFT below.
 import cmath
 import math
 import os
+import re
+import subprocess
 import sys
 
-from compare import attr, cart_env, field_comps, last_index, read_ds
+from compare import attr, cart_env, comp_harmonics, field_comps, last_index, read_ds
 
 RHO = 0.005
 ZTOL = 1e-6          # relative zbar agreement required of the two runs
@@ -121,14 +123,24 @@ def spectrum(A, dz2):
 
 
 def bands(d, k, rho):
-    """Spectral power of write k against w/wr: ([(w_over_wr, weight)], mode)."""
+    """Spectral power of write k against w/wr: ([(w_over_wr, weight)], mode).
+
+    In averaged mode sums the Cartesian components belonging to the
+    fundamental band (h = 1), so both polarisations are included and any extra
+    harmonic bands (h = 3, 5, ...) do not alias into the fundamental spectrum.
+    """
     comps, dz2, _ = field_comps(d, k)
     averaged = attr(os.path.join(d, "run_aperp_%d.h5" % k), "qAveraged", 0.0) > 0.5
-    sp = spectrum(comps[0], dz2)
     if averaged:
-        return [(1.0 - 4.0 * math.pi * rho * f, w) for f, w in sp], True
+        ha = comp_harmonics(d, k)
+        fund = [c for c, h in enumerate(ha) if h == 1] or [0]
+        sps = [spectrum(comps[c], dz2) for c in fund]
+        freqs = [f for f, _ in sps[0]]
+        weights = [sum(sp[i][1] for sp in sps) for i in range(len(freqs))]
+        return [(1.0 - 4.0 * math.pi * rho * f, w) for f, w in zip(freqs, weights)], True
 #   Resolved field: real, so the +k and -k bins are the same physical
 #   frequency and both are kept.
+    sp = spectrum(comps[0], dz2)
     return [(abs(4.0 * math.pi * rho * f), w) for f, w in sp], False
 
 
@@ -181,6 +193,20 @@ def moments(sp, lo, hi):
 
 
 # ---------------------------------------------------------------- integrated
+
+def int_band_harmonics(path):
+    """Harmonic numbers of per-band /power_h* datasets in an integrated file."""
+    out = subprocess.run(["h5dump", "-n", path], check=True,
+                         stdout=subprocess.PIPE).stdout.decode()
+    return sorted(int(m) for m in re.findall(r"^\s*dataset\s+/power_h(\d+)\s*$", out, re.M))
+
+
+def band_totals(d, k, harms):
+    """{h: sum(/power_h<h>) * dz2} from integrated write k."""
+    p = os.path.join(d, "run_integrated_%d.h5" % k)
+    dz2 = attr(p, "sLengthOfElmZ2")
+    return {h: sum(read_ds(p, "/power_h%d" % h)) * dz2 for h in harms}
+
 
 def totals(d, k):
     """(zbar, integrated power, current-weighted bunching) of integrated write k."""
@@ -370,6 +396,22 @@ def main():
     print("    averaged    P = %.5e at zbar = %.3f    P ratio %.4f, dzbar %+.3f"
           % (sa_, zsa, sa_ / sp_, zsa - zsp))
 
+    int_harms = int_band_harmonics(os.path.join(avg, "run_integrated_%d.h5" % pairs[-1][2]))
+    band_end = None
+    if len(int_harms) > 1:
+        print()
+        print("  averaged per-band integrated power (sum(/power_h*) * dz2)")
+        print("  %-8s %-12s" % ("zbar", "total")
+              + "".join(" %-12s" % ("h=%d" % h) for h in int_harms))
+        for i in list(range(0, len(pairs), step)) + [len(pairs) - 1]:
+            z, _, ka = pairs[i]
+            bt = band_totals(avg, ka, int_harms)
+            ptot = ta[i][1]
+            print("  %-8.3f %-12.5e" % (z, ptot)
+                  + "".join(" %-12.5e" % bt[h] for h in int_harms))
+            if i == len(pairs) - 1:
+                band_end = (ptot, bt)
+
     fpairs = paired(plain, avg, "aperp")
     if not fpairs:
         print()
@@ -428,10 +470,19 @@ def main():
           % (eb_p, etot_a, etot_a / eb_p if eb_p else float("nan")))
     print()
     print("    unaveraged harmonic content, +/-%.2f about each harmonic" % half)
-    print("    %-10s %s" % ("harmonic", "% of total"))
-    for h in (1, 2, 3, 4, 5):
-        e = moments(spp, h - half, h + half)[0]
-        print("    %-10d %.4f" % (h, 100.0 * e / etot_p if etot_p else float("nan")))
+    if band_end is not None:
+        ptot_a, bt_a = band_end
+        print("    %-10s %-14s %s" % ("harmonic", "unavg % tot", "avg int % tot"))
+        for h in sorted(set((1, 2, 3, 4, 5)) | set(int_harms)):
+            e = moments(spp, h - half, h + half)[0]
+            pu = 100.0 * e / etot_p if etot_p else float("nan")
+            pa = ("%8.4f" % (100.0 * bt_a[h] / ptot_a)) if (h in bt_a and ptot_a) else "       -"
+            print("    %-10d %-14.4f %s" % (h, pu, pa))
+    else:
+        print("    %-10s %s" % ("harmonic", "% of total"))
+        for h in (1, 2, 3, 4, 5):
+            e = moments(spp, h - half, h + half)[0]
+            print("    %-10d %.4f" % (h, 100.0 * e / etot_p if etot_p else float("nan")))
 
 
 if __name__ == "__main__":

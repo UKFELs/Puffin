@@ -28,10 +28,10 @@ use globals, only: NX_G, NY_G, NZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, sLengthO
 use puffin_mpiInfo, only: tProcInfo_G
 use lattice, only: log_error, tErrorLog_G
 USE puffin_constants, only: pi, m_e, q_e
-use hdf5PuffLow, only: addh5stringattribute, addh5derivedvariable, write3dlimgrp, write1dlimgrp, &
-  write3duniformmesh, write1duniformmesh, writecommonatts, writeh5timegroup, writeh5runinfo, &
-  integertostring
-use GlobalTypes, only: tSimulationContext
+use hdf5PuffLow, only: addh5floatattribute, addh5integerattribute, addh5stringattribute, &
+  addh5derivedvariable, write3dlimgrp, write1dlimgrp, write3duniformmesh, write1duniformmesh, &
+  writecommonatts, writeh5timegroup, writeh5runinfo, integertostring
+use GlobalTypes, only: tAvgBand, tSimulationContext
 use puffin_h5_par, only: H5FD_MPIO_COLLECTIVE_F, H5FD_MPIO_INDEPENDENT_F, &
   h5pset_dxpl_mpio_f, h5pset_fapl_mpio_f
 use mpi, only: MPI_INFO_NULL
@@ -1397,7 +1397,7 @@ contains
 !>addH5Field1DFloat() This subroutine writes data
 
   subroutine addH5Field1DFloat(writeData, dsetname, meshname, zLabels, simtime, &
-                               sz_loc, iL, error, ctx)
+                               sz_loc, iL, error, ctx, band)
 
     implicit none (type, external)
 
@@ -1411,6 +1411,7 @@ contains
     real(kind=wp), intent(in) :: sz_loc  !< zbar local to the current undulator module
     integer(kind=ip), intent(in) :: iL !< Lattice element number
     type(tSimulationContext), intent(in) :: ctx
+    type(tAvgBand), intent(in), optional :: band !< Harmonic band metadata, when per-band
     INTEGER(HID_T) :: file_id       !< File identifier
     INTEGER(HID_T) :: dset_id       !< Dataset identifier
     INTEGER(HID_T) :: filespace     !< Dataspace identifier in file
@@ -1469,6 +1470,10 @@ contains
       CALL addH5StringAttribute(dset_id,"vsLimits",limgrpnameSI,aspace_id)
       CALL addH5StringAttribute(dset_id,"vsMesh", meshname, aspace_id)
       CALL addH5StringAttribute(dset_id,"vsAxisLabels",zLabels,aspace_id)
+      if (present(band)) then
+        call addH5IntegerAttribute(dset_id, "bandHarmonic", band%harm, aspace_id)
+        call addH5FloatAttribute(dset_id, "bandFreq", band%freq, aspace_id)
+      end if
 !      aname=trim(adjustl(dsetname)) // "SI"
 !      write(scaleToSIstring, '(E16.9)' ) (scalefac)
 !      attr_data_string=(trim(adjustl(dsetname)) // "*" // scaleToSIstring)
