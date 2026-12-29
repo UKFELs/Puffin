@@ -141,18 +141,24 @@ private
 
 public :: tAvgCoupling, getAvgUndAmps, getAvgPolarisation, &
           getAvgEnvelope, getAvgCoupling, avgJJ, avgJJh, getResonantMomentum, &
+          avgEvenCoupling, getResonantMomentumEven, &
           getAvgBufferPqSq, getAvgAlpha, getAvgResonanceShift, getAvgBands, &
           tAvgFocusing, getAvgFocusCoef, getAvgFocusing, getAvgCarrierKz2
 
 
 !> The period-averaged coupling at one zbar, common to every macroparticle.
 !> The per-particle part (the Bessel factors and the phase) is added by
-!> getResonantMomentum.
+!> getResonantMomentum (odd harmonics) and getResonantMomentumEven (even
+!> harmonics in 3D).
 
 type :: tAvgCoupling
   real(kind=wp) :: ampX     ! alpha cy / sqrt(2) - |q_x| before its Bessel factor
   real(kind=wp) :: ampY     ! alpha cx / sqrt(2) - |q_y| before its Bessel factor
   real(kind=wp) :: xiCoef   ! xi_j = xiCoef (1 + eta p2_j)^3 / (Gamma_j^2 p2_j)
+  real(kind=wp) :: wCoefX   ! wx_j = wCoefX (1 + eta p2_j)^3 / (Gamma_j^2 p2_j) * px_s
+  real(kind=wp) :: wCoefY   ! wy_j = wCoefY (1 + eta p2_j)^3 / (Gamma_j^2 p2_j) * py_s
+  real(kind=wp) :: rCoefX   ! rx_j = rCoefX (1 + eta p2_j) / Gamma_j (x wiggle amplitude)
+  real(kind=wp) :: rCoefY   ! ry_j = rCoefY (1 + eta p2_j) / Gamma_j (y wiggle amplitude)
   real(kind=wp) :: pqSq     ! period average of |pperp_w|^2 = alpha^2 fp, for getP2Avg
   real(kind=wp) :: jjRef    ! J0 - J1 (the x factor) for the reference particle, for diagnostics
 end type tAvgCoupling
@@ -297,6 +303,11 @@ contains
     cpl%xiCoef = frame%aw**2 * alphaEff**2 * 0.5_wp * (cy**2 - cx**2) &
                  / (4.0_wp * frame%eta * frame%gamma_ref**2)
 
+    cpl%wCoefX = alphaEff * cy * frame%aw**2 / (frame%eta * frame%gamma_ref**2)
+    cpl%wCoefY = alphaEff * cx * frame%aw**2 / (frame%eta * frame%gamma_ref**2)
+    cpl%rCoefX = alphaEff * cy * 4.0_wp * frame%rho**2 * frame%kappa / sqrt(frame%eta)
+    cpl%rCoefY = alphaEff * cx * 4.0_wp * frame%rho**2 * frame%kappa / sqrt(frame%eta)
+
 !   Reference particle: Gamma = 1, no slow transverse momentum
 
     p2Ref = 1.0_wp / (1.0_wp + getAvgResonanceShift(alphaEff, fp, frame))
@@ -436,6 +447,7 @@ contains
       do i = 1, size(sz2)
         theta = (sZ - sz2(i)) * inv2rho
         do ib = 2, nBand
+          if (mod(band(ib)%harm, 2_ip) == 0_ip) cycle
 !         The drive phase is harm * theta, the band's carrier only while
 !         freq = harm, as getAvgBands sets it.  A band off its harmonic needs
 !         its phase built from freq (UKFELs/Puffin#155, step A3).
@@ -456,6 +468,158 @@ contains
     end if
 
   end subroutine getResonantMomentum
+
+
+!> First-order off-axis coupling coefficients (q0, q1x, q1y) for an even
+!> harmonic h = 2n in 3D, general undulator polarisation (UKFELs/Puffin#155
+!> part B).
+!>
+!> On axis the two halves of the quiver cancel at even h.  Off axis, two
+!> first-order effects break the cancellation:
+!>   1. Slow transverse momentum (pxs = spr, pys = -spi) couples directly to
+!>      the field and adds a once-per-period wobble to z2 (both enter q0).
+!>   2. Transverse field gradients (dB/dx, dB/dy) sampled along the quiver
+!>      excursion x_w = -rx sin(theta_w), y_w = +ry cos(theta_w) enter q1x, q1y.
+!>
+!> The period-averaged interaction is
+!>   <p_c A_c^(h)> = Re[ q0_c conj(B_c) + q1x_c conj(dB_c/dx) + q1y_c conj(dB_c/dy) ]
+!> for each Cartesian component c in {x, y}, evaluated here BEFORE the slow
+!> carrier phase exp(-i h theta) is applied (getResonantMomentumEven rotates
+!> each coefficient by exp(-i h theta)).
+!>
+!> With n = h/2, z = h xi_j (at the electron's own resonance 1/p2_j), sgn = (-1)^n:
+!>   C0    = sgn * J_n(z)
+!>   Cp    = -0.5 * sgn * (J_{n-1}(z) + J_{n+1}(z))
+!>   Sp_im =  0.5 * sgn * (J_{n+1}(z) - J_{n-1}(z))    (S_+ = i * Sp_im)
+!> and the pre-phase coefficients are:
+!>   q0_x  = sqrt(2)*pxs*C0 - ampX*h*wx*Sp_im - i*ampX*h*wy*(C0 + Cp)
+!>   q1x_x =  i*ampX*rx*Sp_im
+!>   q1y_x = -ampX*ry*(C0 + Cp)
+!>   q0_y  = sqrt(2)*pys*C0 + ampY*h*wy*Sp_im + i*ampY*h*wx*(C0 - Cp)
+!>   q1x_y =  ampY*rx*(C0 - Cp)
+!>   q1y_y = -i*ampY*ry*Sp_im
+!> where ampX = alpha cy / sqrt(2), ampY = alpha cx / sqrt(2).
+
+  elemental subroutine avgEvenCoupling(cpl, h, pxs, pys, p2, eta, gam, &
+                                       q0xr, q0xi, q1xxr, q1xxi, q1yxr, q1yxi, &
+                                       q0yr, q0yi, q1xyr, q1xyi, q1yyr, q1yyi)
+
+    type(tAvgCoupling), intent(in) :: cpl
+    integer(kind=ip), intent(in) :: h
+    real(kind=wp), intent(in) :: pxs, pys, p2, eta, gam
+    real(kind=wp), intent(out) :: q0xr, q0xi, q1xxr, q1xxi, q1yxr, q1yxi
+    real(kind=wp), intent(out) :: q0yr, q0yi, q1xyr, q1xyi, q1yyr, q1yyi
+
+    real(kind=wp), parameter :: sqrt2 = sqrt(2.0_wp)
+    real(kind=wp) :: ep2, fac3, fac1, hreal, z, jn, jnm1, jnp1, sgn
+    real(kind=wp) :: c0, cp, spIm, hwx, hwy, rx, ry
+    integer :: n
+
+    n = int(h / 2_ip)
+    hreal = real(h, kind=wp)
+
+    ep2 = 1.0_wp + eta * p2
+    fac1 = ep2 / gam
+    fac3 = ep2**3 / (gam**2 * p2)
+
+    z = hreal * cpl%xiCoef * fac3
+    jn = bessel_jn(n, z)
+    jnm1 = bessel_jn(n - 1, z)
+    jnp1 = bessel_jn(n + 1, z)
+
+    if (mod(n, 2) == 1) then
+      sgn = -1.0_wp
+    else
+      sgn = 1.0_wp
+    end if
+
+    c0 = sgn * jn
+    cp = -0.5_wp * sgn * (jnm1 + jnp1)
+    spIm = 0.5_wp * sgn * (jnp1 - jnm1)
+
+    hwx = hreal * cpl%wCoefX * fac3 * pxs
+    hwy = hreal * cpl%wCoefY * fac3 * pys
+    rx = cpl%rCoefX * fac1
+    ry = cpl%rCoefY * fac1
+
+!   Component x (pre-phase)
+
+    q0xr  = sqrt2 * pxs * c0 - cpl%ampX * hwx * spIm
+    q0xi  = -cpl%ampX * hwy * (c0 + cp)
+    q1xxr = 0.0_wp
+    q1xxi = cpl%ampX * rx * spIm
+    q1yxr = -cpl%ampX * ry * (c0 + cp)
+    q1yxi = 0.0_wp
+
+!   Component y (pre-phase)
+
+    q0yr  = sqrt2 * pys * c0 + cpl%ampY * hwy * spIm
+    q0yi  = cpl%ampY * hwx * (c0 - cp)
+    q1xyr = cpl%ampY * rx * (c0 - cp)
+    q1xyi = 0.0_wp
+    q1yyr = 0.0_wp
+    q1yyi = -cpl%ampY * ry * spIm
+
+  end subroutine avgEvenCoupling
+
+
+!> Per-macroparticle off-axis coupling arrays (q0, q1x, q1y) for one even
+!> harmonic h, rotated by the slow phase exp(-i h theta_j).  Column 1 is the
+!> x field component, column 2 is y.  Takes spr = px_s and spi = -py_s.
+!> Orphaned !$OMP DO, called from inside the !$OMP PARALLEL region in getrhs.
+
+  subroutine getResonantMomentumEven(sZ, sz2, spr, spi, sgam, sp2, eta, rho, cpl, h, &
+                                     q0r, q0i, q1xr, q1xi, q1yr, q1yi)
+
+    real(kind=wp), intent(in) :: sZ, eta, rho
+    real(kind=wp), contiguous, intent(in) :: sz2(:), spr(:), spi(:), sgam(:), sp2(:)
+    type(tAvgCoupling), intent(in) :: cpl
+    integer(kind=ip), intent(in) :: h
+    real(kind=wp), contiguous, intent(out) :: q0r(:,:), q0i(:,:), &
+                                              q1xr(:,:), q1xi(:,:), &
+                                              q1yr(:,:), q1yi(:,:)
+
+    integer :: i
+    real(kind=wp) :: inv2rho, hreal, hth, cth, sth
+    real(kind=wp) :: b0xr, b0xi, b1xxr, b1xxi, b1yxr, b1yxi
+    real(kind=wp) :: b0yr, b0yi, b1xyr, b1xyi, b1yyr, b1yyi
+
+    inv2rho = 1.0_wp / (2.0_wp * rho)
+    hreal = real(h, kind=wp)
+
+!$OMP DO PRIVATE(hth, cth, sth, b0xr, b0xi, b1xxr, b1xxi, b1yxr, b1yxi, &
+!$OMP            b0yr, b0yi, b1xyr, b1xyi, b1yyr, b1yyi)
+    do i = 1, size(sz2)
+
+      hth = hreal * (sZ - sz2(i)) * inv2rho
+      cth = cos(hth)
+      sth = sin(hth)
+
+      call avgEvenCoupling(cpl, h, spr(i), -spi(i), sp2(i), eta, sgam(i), &
+                           b0xr, b0xi, b1xxr, b1xxi, b1yxr, b1yxi, &
+                           b0yr, b0yi, b1xyr, b1xyi, b1yyr, b1yyi)
+
+!     Multiply each pre-phase complex coefficient (a + i b) by exp(-i hth)
+!     = cos(hth) - i sin(hth): Re = a*cth + b*sth, Im = b*cth - a*sth.
+
+      q0r(i,1)  = b0xr * cth + b0xi * sth
+      q0i(i,1)  = b0xi * cth - b0xr * sth
+      q1xr(i,1) = b1xxr * cth + b1xxi * sth
+      q1xi(i,1) = b1xxi * cth - b1xxr * sth
+      q1yr(i,1) = b1yxr * cth + b1yxi * sth
+      q1yi(i,1) = b1yxi * cth - b1yxr * sth
+
+      q0r(i,2)  = b0yr * cth + b0yi * sth
+      q0i(i,2)  = b0yi * cth - b0yr * sth
+      q1xr(i,2) = b1xyr * cth + b1xyi * sth
+      q1xi(i,2) = b1xyi * cth - b1xyr * sth
+      q1yr(i,2) = b1yyr * cth + b1yyi * sth
+      q1yi(i,2) = b1yyi * cth - b1yyr * sth
+
+    end do
+!$OMP END DO
+
+  end subroutine getResonantMomentumEven
 
 
 !> Period-averaged transverse focusing coefficients at zbar = sZ.

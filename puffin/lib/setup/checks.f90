@@ -19,7 +19,7 @@ use puffin_constants, only: pi, iX_CG, iY_CG, iZ2_CG, iPX_CG, iPY_CG, iGam_CG, &
 use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, nSteps, &
                    qAveraged_G, sLambdarPerCell_G, iInputType_G, iReadH5_G, iReadMASP_G, &
                    iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
-                   qSmoothFilter, sperwaves_G
+                   qSmoothFilter, sperwaves_G, qOneD_G
 use puffin_mpiInfo, only: tProcInfo_G
 use particleFunctions, only: iTopHatDistribution_CG, gaussian
 use grids, only: getinttypes
@@ -100,7 +100,8 @@ subroutine CheckParameters(sLenEPulse,iNumElectrons,nbeams,&
   call chkTransBoundary(iNodes, qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
   if (.NOT. qOKL) goto 1000
 
-  call chkAveraged(qSwitches(iResume_CG), iNodes(iZ2_CG), freqf, sSigE, mag, qOKL)
+  call chkAveraged(qSwitches(iResume_CG), iNodes(iZ2_CG), freqf, sSigE, mag, qOKL, &
+                   qOneD=qSwitches(iOneD_CG))
   if (.NOT. qOKL) goto 1000
 
   if (qSimple) then
@@ -659,17 +660,21 @@ end subroutine checkRndEjLens
 !> anything detuned by more than that is outside the band the run can carry.
 !> Every averaged run also gets a warning that the mode is experimental.
 
-subroutine chkAveraged(qResume, nz2, freqf, sSigE, mag, qOK)
+subroutine chkAveraged(qResume, nz2, freqf, sSigE, mag, qOK, qOneD)
 
   logical, intent(in) :: qResume
   integer(kind=ip), intent(in) :: nz2
   real(kind=wp), intent(in) :: freqf(:), sSigE(:,:), mag(:)
   logical, intent(out) :: qOK
+  logical, intent(in), optional :: qOneD
 
   real(kind=wp) :: band, gap
   integer(kind=ip) :: i, hMax
+  logical :: isOneD
 
   qOK = .true.
+  isOneD = qOneD_G
+  if (present(qOneD)) isOneD = qOneD
 
 !     Harmonic bands (avgHarmonics) exist only in averaged mode, where each is
 !     an envelope about its own carrier. Unaveraged, the mesh already resolves
@@ -686,7 +691,7 @@ subroutine chkAveraged(qResume, nz2, freqf, sSigE, mag, qOK)
 
   if (.not. qAveraged_G) return
 
-  call chkAvgHarmonics(iAvgHarmonics_G, hMax, qOK)
+  call chkAvgHarmonics(iAvgHarmonics_G, isOneD, hMax, qOK)
 
   if (sLambdarPerCell_G <= 0.0_wp) then
     call log_error("lambdarPerCell must be > 0 in averaged mode.", tErrorLog_G)
@@ -852,15 +857,17 @@ pure function getAvgBandGap(harm) result(gap)
 end function getAvgBandGap
 
 
-!> The harmonic bands asked for with avgHarmonics: distinct odd harmonics of
-!> 3 or more, zero entries unused. The fundamental is always carried, so 1 is
-!> rejected rather than silently dropped, and even harmonics have no on-axis
-!> coupling to carry (see averaging.f90). hMax is the highest band, 1 with
-!> none.
+!> The harmonic bands asked for with avgHarmonics: distinct integers of 2 or
+!> more, zero entries unused. The fundamental is always carried, so 1 is
+!> rejected rather than silently dropped. Even harmonics couple only off axis
+!> through both slow transverse momentum and transverse field slopes, so they
+!> are allowed in 3D and rejected in 1D where there is no transverse field
+!> slope (UKFELs/Puffin#155 part B). hMax is the highest band, 1 with none.
 
-subroutine chkAvgHarmonics(harm, hMax, qOK)
+subroutine chkAvgHarmonics(harm, qOneD, hMax, qOK)
 
   integer(kind=ip), intent(in) :: harm(:)
+  logical, intent(in) :: qOneD
   integer(kind=ip), intent(out) :: hMax
   logical, intent(inout) :: qOK
 
@@ -872,15 +879,15 @@ subroutine chkAvgHarmonics(harm, hMax, qOK)
 
     if (harm(i) == 0_ip) cycle
 
-    if (harm(i) < 3_ip) then
+    if (harm(i) < 2_ip) then
       call log_error("avgHarmonics lists the harmonics carried beside the "// &
-                     "fundamental, so each must be 3 or more. The "// &
+                     "fundamental, so each must be 2 or more. The "// &
                      "fundamental is always carried.", tErrorLog_G)
       qOK = .false.
-    else if (mod(harm(i), 2_ip) == 0_ip) then
-      call log_error("avgHarmonics must hold odd harmonics only: an even "// &
-                     "harmonic has no on-axis coupling to the beam, and "// &
-                     "averaged mode does not carry the off-axis one.", tErrorLog_G)
+    else if (qOneD .and. (mod(harm(i), 2_ip) == 0_ip)) then
+      call log_error("avgHarmonics cannot carry even harmonics in 1D: an even "// &
+                     "harmonic has no on-axis coupling and needs the 3D "// &
+                     "transverse field slope.", tErrorLog_G)
       qOK = .false.
     else if (count(harm(:i-1) == harm(i)) > 0) then
       call log_error("avgHarmonics lists the same harmonic twice.", tErrorLog_G)
@@ -916,7 +923,7 @@ subroutine chkAvgLattice(lattice, frame, qUndEnds, nOut)
   logical, intent(in) :: qUndEnds
   integer(kind=ip), intent(out) :: nOut
 
-  real(kind=wp) :: band, modLen, alpha0, alpha1, s0, s1, sMax
+  real(kind=wp) :: band, gap, modLen, alpha0, alpha1, s0, s1, sMax
   real(kind=wp) :: cx, cy, uMinus, uPlus, fp
   integer(kind=ip) :: i, hMax
 
@@ -926,6 +933,7 @@ subroutine chkAvgLattice(lattice, frame, qUndEnds, nOut)
   if (sLambdarPerCell_G <= 0.0_wp) return     ! chkAveraged has rejected it
 
   band = 0.5_wp / sLambdarPerCell_G
+  gap = getAvgBandGap(iAvgHarmonics_G)
   hMax = max(1_ip, maxval(iAvgHarmonics_G))   ! chkAveraged has checked them
 
   do i = 1, size(lattice%und_field)
@@ -975,11 +983,11 @@ subroutine chkAvgLattice(lattice, frame, qUndEnds, nOut)
                 real(hMax, kind=wp) * sMax, " of the carrier, outside its band of ", &
                 "+/-", band, ". Its radiation at its own resonance there will be ", &
                 "attenuated and aliased."
-        if (real(hMax, kind=wp) * sMax > 1.0_wp) then
+        if (real(hMax, kind=wp) * sMax > 0.5_wp * gap) then
           print*, "No lambdarPerCell holds it: that needs one below ", &
                   0.5_wp / (real(hMax, kind=wp) * sMax), ", and the bands ", &
-                  "overlap below 0.5. Drop that harmonic from avgHarmonics, or ", &
-                  "run unaveraged."
+                  "overlap below ", 1.0_wp / gap, ". Drop that harmonic from ", &
+                  "avgHarmonics, or run unaveraged."
         else
           print*, "Use lambdarPerCell below ", 0.5_wp / (real(hMax, kind=wp) * sMax), &
                   ", drop that harmonic from avgHarmonics, or run unaveraged."

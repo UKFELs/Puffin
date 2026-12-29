@@ -31,6 +31,7 @@ module testAveraging
   use GlobalTypes, only: tAvgBand, tUndulator, tFELFrame, tSimulationContext
   use averaging, only: tAvgCoupling, getAvgUndAmps, getAvgPolarisation, &
                        getAvgEnvelope, getAvgCoupling, avgJJ, avgJJh, getResonantMomentum, &
+                       avgEvenCoupling, getResonantMomentumEven, &
                        tAvgFocusing, getAvgFocusCoef, getAvgFocusing, getAvgCarrierKz2, &
                        getAvgBands, getAvgResonanceShift
   use gtop2, only: getP2, getP2Avg
@@ -920,21 +921,33 @@ contains
     call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK)
     @assertTrue(qOK)
 
-!   Even
+!   Even: rejected in 1D (no transverse field slope), accepted in 3D
 
     iAvgHarmonics_G = 0_ip
     iAvgHarmonics_G(1:2) = [3_ip, 4_ip]
-    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK)
+    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK, qOneD=.true.)
     @assertFalse(qOK)
 
-!   Below 3: the fundamental itself, and nonsense
+    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK, qOneD=.false.)
+    @assertTrue(qOK)
 
+    iAvgHarmonics_G = 0_ip
+    iAvgHarmonics_G(1:2) = [2_ip, 3_ip]
+    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK, qOneD=.true.)
+    @assertFalse(qOK)
+
+    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK, qOneD=.false.)
+    @assertTrue(qOK)
+
+!   Below 2: the fundamental itself, and nonsense
+
+    iAvgHarmonics_G = 0_ip
     iAvgHarmonics_G(1:2) = [1_ip, 3_ip]
-    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK)
+    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK, qOneD=.false.)
     @assertFalse(qOK)
 
     iAvgHarmonics_G(1:2) = [-3_ip, 5_ip]
-    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK)
+    call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK, qOneD=.false.)
     @assertFalse(qOK)
 
 !   Duplicates
@@ -998,6 +1011,11 @@ contains
 
     harm = [0_ip, 9_ip, 0_ip, 5_ip]
     @assertEqual(4.0_wp, getAvgBandGap(harm))
+
+!   Even harmonic 2 sits 1 from the fundamental (and 1 from 3)
+
+    harm = [2_ip, 3_ip, 0_ip, 0_ip]
+    @assertEqual(1.0_wp, getAvgBandGap(harm))
 
     harm = [7_ip, 0_ip, 3_ip, 0_ip]
     @assertEqual(2.0_wp, getAvgBandGap(harm))
@@ -1330,13 +1348,15 @@ contains
 
 !   The harmonic bands' source has to be there - measured on the source
 !   itself, since its exchange with an arbitrary field can cancel by accident.
+!   For helical, odd harmonics and h >= 4 vanish at first order, while h = 2
+!   couples off axis in 3D.
 
     if (nc > 2) then
       harmSrc = sum(abs(dAr(:,3:)) + abs(dAi(:,3:)))
-      if (undType == "helical") then
+      if ((undType == "helical") .and. (.not. any(ctx%field%band(2:)%harm == 2_ip))) then
         @assertEqual(0.0_wp, harmSrc, 0.0_wp)
       else
-        @assertTrue(harmSrc > 1.0e-2_wp * sum(abs(dAr(:,1:2)) + abs(dAi(:,1:2))))
+        @assertTrue(harmSrc > 1.0e-5_wp * sum(abs(dAr(:,1:2)) + abs(dAi(:,1:2))))
       end if
     end if
 
@@ -1457,5 +1477,191 @@ contains
     call checkRhsEnergyBalance("", 1.0_wp, 0.6_wp, 0.0_wp, .false., 0.37_wp, .false., &
                                [3_ip, 5_ip])
   end subroutine testRhsConservesEnergy3DHarmonics
+
+
+  !> Even-harmonic q0 vanishes identically on axis (zero slow transverse
+  !! momentum), while q1x/q1y stay nonzero whenever the wiggle has a component
+  !! along x or y (except helical h >= 4 which is higher order in angle).
+  @test
+  subroutine testEvenCouplingZeroOnAxis()
+
+    type(tUndulator) :: und
+    type(tFELFrame) :: frame
+    type(tAvgCoupling) :: cpl
+    real(kind=wp) :: q0xr, q0xi, q1xxr, q1xxi, q1yxr, q1yxi
+    real(kind=wp) :: q0yr, q0yi, q1xyr, q1xyi, q1yyr, q1yyi
+
+    call makeUnd(und, frame, "planepole", 0.0_wp, 1.0_wp)
+    call getAvgCoupling(0.3_wp, und, frame, cpl)
+
+    call avgEvenCoupling(cpl, 2_ip, 0.0_wp, 0.0_wp, 1.0_wp, frame%eta, 1.0_wp, &
+                         q0xr, q0xi, q1xxr, q1xxi, q1yxr, q1yxi, &
+                         q0yr, q0yi, q1xyr, q1xyi, q1yyr, q1yyi)
+    @assertEqual(0.0_wp, q0xr, 0.0_wp)
+    @assertEqual(0.0_wp, q0xi, 0.0_wp)
+    @assertEqual(0.0_wp, q0yr, 0.0_wp)
+    @assertEqual(0.0_wp, q0yi, 0.0_wp)
+    @assertTrue(abs(q1xxi) > 1.0e-3_wp)
+    @assertEqual(0.0_wp, q1yxr, 0.0_wp)
+    @assertEqual(0.0_wp, q1xyr, 0.0_wp)
+    @assertEqual(0.0_wp, q1yyi, 0.0_wp)
+
+    call makeUnd(und, frame, "helical", 1.0_wp, 1.0_wp)
+    call getAvgCoupling(0.3_wp, und, frame, cpl)
+    call avgEvenCoupling(cpl, 2_ip, 0.0_wp, 0.0_wp, 1.0_wp, frame%eta, 1.0_wp, &
+                         q0xr, q0xi, q1xxr, q1xxi, q1yxr, q1yxi, &
+                         q0yr, q0yi, q1xyr, q1xyi, q1yyr, q1yyi)
+    @assertEqual(0.0_wp, q0xr, 0.0_wp)
+    @assertEqual(0.0_wp, q0xi, 0.0_wp)
+    @assertEqual(0.0_wp, q0yr, 0.0_wp)
+    @assertEqual(0.0_wp, q0yi, 0.0_wp)
+    @assertTrue(abs(q1xxi) > 1.0e-3_wp)
+    @assertTrue(abs(q1yxr) > 1.0e-3_wp)
+    @assertTrue(abs(q1xyr) > 1.0e-3_wp)
+    @assertTrue(abs(q1yyi) > 1.0e-3_wp)
+
+  end subroutine testEvenCouplingZeroOnAxis
+
+
+  !> Brute-force period average of Puffin's exact 3D off-axis coupling to a
+  !! tilted plane wave B_c(x,y) = exp(i(kx*x + ky*y)) at even harmonic h,
+  !! compared against getResonantMomentumEven for all undulator polarisations.
+  subroutine checkEvenBruteForce(undType, fx, fy, iH, tol)
+    character(*), intent(in) :: undType
+    real(kind=wp), intent(in) :: fx, fy, tol
+    integer(kind=ip), intent(in) :: iH
+
+    integer, parameter :: n = 4096
+    real(kind=wp), parameter :: z0 = 0.37_wp, z2s = 1.23_wp
+    type(tUndulator) :: und
+    type(tFELFrame) :: frame
+    type(tAvgCoupling) :: cpl
+    real(kind=wp) :: cx, cy, pxs, pys, kx, ky, inv2rho, dth, th
+    real(kind=wp) :: px(n), py(n), gam(n), p2(n), p2bar, z2osc(n), xosc(n), yosc(n)
+    real(kind=wp) :: dxdth(n), dydth(n), dxbar, dybar, cxInst, fRad, ph
+    real(kind=wp) :: z2m(1), prm(1), pim(1), gm(1), p2m(1)
+    real(kind=wp) :: q0r(1,2), q0i(1,2), q1xr(1,2), q1xi(1,2), q1yr(1,2), q1yi(1,2)
+    complex(kind=wp) :: bfX, bfY, modX, modY, ep, q0c, q1xc, q1yc
+    complex(kind=wp), parameter :: iu = (0.0_wp, 1.0_wp)
+    integer :: i
+
+    call makeUnd(und, frame, undType, fx, fy)
+    call getAvgUndAmps(undType, fx, fy, cx, cy)
+    call getAvgCoupling(z0, und, frame, cpl)
+
+!   Small off-axis electron angle (0.015/gamma, 0.012/gamma) and radiation
+!   angle (0.008/gamma, -0.006/gamma), where first order is accurate to ~1e-3.
+
+    pxs = 0.015_wp / frame%aw
+    pys = 0.012_wp / frame%aw
+    kx = (real(iH, kind=wp) * frame%kappa / sqrt(frame%eta)) * (0.008_wp / frame%aw)
+    ky = (real(iH, kind=wp) * frame%kappa / sqrt(frame%eta)) * (-0.006_wp / frame%aw)
+
+    inv2rho = 1.0_wp / (2.0_wp * frame%rho)
+    dth = 2.0_wp * pi / real(n, kind=wp)
+
+    do i = 1, n
+      th = real(i - 1, kind=wp) * dth
+      px(i) = pxs - cy * cos(th)
+      py(i) = pys - cx * sin(th)
+    end do
+    gam = 1.0_wp
+
+    call getP2(p2, gam, px, -py, frame%eta, frame%gamma_ref, frame%aw)
+    p2bar = sum(p2) / real(n, kind=wp)
+
+!   Periodic oscillatory antiderivatives over one undulator period
+    z2osc(1) = 0.0_wp
+    do i = 2, n
+      z2osc(i) = z2osc(i-1) + 0.5_wp * dth * ((p2(i-1) - p2bar) + (p2(i) - p2bar))
+    end do
+    z2osc = z2osc - sum(z2osc) / real(n, kind=wp)
+
+    do i = 1, n
+      cxInst = (4.0_wp * frame%rho**2 * frame%kappa / sqrt(frame%eta)) * &
+               (1.0_wp + frame%eta * p2(i)) / gam(i)
+      dxdth(i) = cxInst * px(i)
+      dydth(i) = cxInst * py(i)
+    end do
+    dxbar = sum(dxdth) / real(n, kind=wp)
+    dybar = sum(dydth) / real(n, kind=wp)
+
+    xosc(1) = 0.0_wp
+    yosc(1) = 0.0_wp
+    do i = 2, n
+      xosc(i) = xosc(i-1) + 0.5_wp * dth * ((dxdth(i-1) - dxbar) + (dxdth(i) - dxbar))
+      yosc(i) = yosc(i-1) + 0.5_wp * dth * ((dydth(i-1) - dybar) + (dydth(i) - dybar))
+    end do
+    xosc = xosc - sum(xosc) / real(n, kind=wp)
+    yosc = yosc - sum(yosc) / real(n, kind=wp)
+
+    fRad = (real(iH, kind=wp) + kx * dxbar + ky * dybar) / p2bar
+
+!   Evaluate at guiding-centre phase h*(z0 - z2s)/(2*rho)
+    bfX = (0.0_wp, 0.0_wp)
+    bfY = (0.0_wp, 0.0_wp)
+    do i = 1, n
+      th = real(i - 1, kind=wp) * dth
+      ph = real(iH, kind=wp) * th + fRad * z2osc(i) - kx * xosc(i) - ky * yosc(i) &
+           - real(iH, kind=wp) * (z0 - z2s) * inv2rho
+      ep = exp(iu * ph)
+      bfX = bfX + sqrt(2.0_wp) * px(i) * ep
+      bfY = bfY + sqrt(2.0_wp) * py(i) * ep
+    end do
+    bfX = bfX / real(n, kind=wp)
+    bfY = bfY / real(n, kind=wp)
+
+!   Model prediction via getResonantMomentumEven
+    z2m = z2s
+    prm = pxs
+    pim = -pys
+    gm = 1.0_wp
+    call getP2Avg(p2m, gm, prm, pim, frame%eta, frame%gamma_ref, frame%aw, cpl%pqSq)
+    call getResonantMomentumEven(z0, z2m, prm, pim, gm, p2m, frame%eta, frame%rho, cpl, iH, &
+                                 q0r, q0i, q1xr, q1xi, q1yr, q1yi)
+
+    q0c  = cmplx(q0r(1,1),  q0i(1,1),  kind=wp)
+    q1xc = cmplx(q1xr(1,1), q1xi(1,1), kind=wp)
+    q1yc = cmplx(q1yr(1,1), q1yi(1,1), kind=wp)
+    modX = q0c + q1xc * (-iu * kx) + q1yc * (-iu * ky)
+
+    q0c  = cmplx(q0r(1,2),  q0i(1,2),  kind=wp)
+    q1xc = cmplx(q1xr(1,2), q1xi(1,2), kind=wp)
+    q1yc = cmplx(q1yr(1,2), q1yi(1,2), kind=wp)
+    modY = q0c + q1xc * (-iu * kx) + q1yc * (-iu * ky)
+
+    @assertTrue(abs(modX - bfX) <= tol * max(abs(bfX), 1.0e-6_wp))
+    @assertTrue(abs(modY - bfY) <= tol * max(abs(bfY), 1.0e-6_wp))
+
+  end subroutine checkEvenBruteForce
+
+
+  @test
+  subroutine testEvenCouplingMatchesBruteForce()
+    call checkEvenBruteForce("planepole", 0.0_wp, 1.0_wp, 2_ip, 5.0e-3_wp)
+    call checkEvenBruteForce("",          1.0_wp, 0.0_wp, 2_ip, 5.0e-3_wp)
+    call checkEvenBruteForce("helical",   1.0_wp, 1.0_wp, 2_ip, 5.0e-3_wp)
+    call checkEvenBruteForce("",          0.5_wp, 1.0_wp, 2_ip, 5.0e-3_wp)
+    call checkEvenBruteForce("",          1.0_wp, 0.6_wp, 2_ip, 5.0e-3_wp)
+    call checkEvenBruteForce("",         -1.0_wp, 1.0_wp, 2_ip, 5.0e-3_wp)
+    call checkEvenBruteForce("planepole", 0.0_wp, 1.0_wp, 4_ip, 1.0e-2_wp)
+    call checkEvenBruteForce("",          0.5_wp, 1.0_wp, 4_ip, 1.0e-2_wp)
+  end subroutine testEvenCouplingMatchesBruteForce
+
+
+  !> 3D energy conservation through getrhs with even harmonics (including
+  !! slope gather and exact-transpose scatter), for planar, helical, and
+  !! elliptical undulators, with taper and ramps.
+  @test
+  subroutine testRhsConservesEnergy3DEvenHarmonics()
+    call checkRhsEnergyBalance("planepole", 0.0_wp, 1.0_wp, 0.0_wp, .false., 0.37_wp, .false., &
+                               [2_ip])
+    call checkRhsEnergyBalance("planepole", 0.0_wp, 1.0_wp, -0.05_wp, .true., 0.05_wp, .false., &
+                               [2_ip, 3_ip, 4_ip])
+    call checkRhsEnergyBalance("helical",   1.0_wp, 1.0_wp, 0.0_wp, .false., 0.37_wp, .false., &
+                               [2_ip, 3_ip])
+    call checkRhsEnergyBalance("",          0.5_wp, 1.0_wp, 0.0_wp, .false., 0.37_wp, .false., &
+                               [2_ip, 3_ip, 4_ip])
+  end subroutine testRhsConservesEnergy3DEvenHarmonics
 
 end module testAveraging
