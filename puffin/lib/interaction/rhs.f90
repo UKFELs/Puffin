@@ -22,10 +22,10 @@ use Equations, only: dgamdz_f, dxdz_f, dydz_f, dz2dz_f, getelecderivs, &
 use rhs_vars, only: p_nodes, lis_GR
 use wigglerVar, only: getalpha
 use FiElec1D, only: getinterps_1d, getffelecs_1d, getsource_1d
-use FiElec, only: getinteract_3d
+use FiElec, only: getinteract_3d, getinteract_3d_slope
 use gtop2, only: getp2, getp2avg
 use averaging, only: tAvgCoupling, getAvgCoupling, getResonantMomentum, &
-  tAvgFocusing, getAvgFocusCoef, getAvgFocusing
+  getResonantMomentumEven, tAvgFocusing, getAvgFocusCoef, getAvgFocusing
 use ParaField, only: tTransInfo_G
 use bfields, only: getbfields
 use GlobalTypes, only: tUndulator, tFELFrame, tSimulationContext
@@ -48,6 +48,11 @@ public :: getrhs, releaseRhsWork, IP, log_error, sp2, tErrorLog_G, tProcInfo_G, 
 ! persist between calls, as the rhs_vars arrays do. See ensureRhsWork.
 
 real(kind=wp), allocatable :: sprRes(:,:), spiRes(:,:), sdgamC(:)
+! Even-harmonic 3D work arrays (allocated only when an even band is carried).
+real(kind=wp), allocatable :: q0rEven(:,:), q0iEven(:,:), &
+                              q1xrEven(:,:), q1xiEven(:,:), &
+                              q1yrEven(:,:), q1yiEven(:,:), &
+                              sDriveEven(:)
 
 
 contains
@@ -120,7 +125,8 @@ contains
 
   type(tAvgCoupling) :: cpl
   type(tAvgFocusing) :: foc
-  integer(kind=ip) :: ie, nWts
+  integer(kind=ip) :: ie, ib, ic, ip_e, nWts
+  logical :: qHasEven
 
 !     Begin
 
@@ -140,8 +146,15 @@ contains
     nWts = 0_ip
   end if
 
+  qHasEven = .false.
+  if (ctx%flags%period_averaged) then
+    if (allocated(ctx%field%band)) then
+      qHasEven = any(mod(ctx%field%band%harm, 2_ip) == 0_ip)
+    end if
+  end if
+
   call ensureRhsWork(iNumberElectrons_G, nWts, ctx%field%nEnv, &
-                     size(sdgam, kind=ip), ctx%flags%period_averaged)
+                     size(sdgam, kind=ip), ctx%flags%period_averaged, qHasEven)
 
 !     Initialise right hand side to zero
 
@@ -161,7 +174,7 @@ contains
   end if
 
 
-!$OMP PARALLEL
+!$OMP PARALLEL PRIVATE(ie, ib, ic)
 
   if (ctx%flags%period_averaged) then
     call getP2Avg(sp2, sgam, spr, spi, ctx%frame%eta, ctx%frame%gamma_ref, &
@@ -210,6 +223,48 @@ contains
 !$OMP END WORKSHARE
 
     do ie = 1, ctx%field%nEnv
+
+      ib = (ie + 1_ip) / 2_ip
+
+      if (qHasEven) then
+        if (mod(ctx%field%band(ib)%harm, 2_ip) == 0_ip) then
+
+!         Even harmonic in 3D: compute (q0, q1x, q1y) once for the band's x
+!         and y components, then gather B, dB/dx, dB/dy and scatter the exact
+!         transpose per component.
+
+          ic = ie - 2_ip * (ib - 1_ip)
+          if (ic == 1_ip) then
+            call getResonantMomentumEven(sZ, sz2, spr, spi, sgam, sp2, &
+                                         ctx%frame%eta, ctx%frame%rho, cpl, &
+                                         ctx%field%band(ib)%harm, &
+                                         q0rEven, q0iEven, &
+                                         q1xrEven, q1xiEven, &
+                                         q1yrEven, q1yiEven)
+          end if
+
+          call getInteract_3D_slope(sx, sy, sz2, sAr(:,ie), sAi(:,ie), &
+                                    sDADzr(:,ie), sDADzi(:,ie), &
+                                    q0rEven(:,ic), q0iEven(:,ic), &
+                                    q1xrEven(:,ic), q1xiEven(:,ic), &
+                                    q1yrEven(:,ic), q1yiEven(:,ic), &
+                                    sDriveEven, sgam, ctx%frame%eta, &
+                                    ctx%flags, ctx%field)
+
+          if (qElectronFieldCoupling_G) then
+!$OMP DO
+            do ip_e = 1_ip, size(sdgam, kind=ip)
+              sdgam(ip_e) = sdgam(ip_e) &
+                - ctx%frame%rho * (1.0_wp + ctx%frame%eta * sp2(ip_e)) / sgam(ip_e) &
+                  * 2.0_wp * sDriveEven(ip_e)
+            end do
+!$OMP END DO
+          end if
+
+          cycle
+
+        end if
+      end if
 
       if (ie > 1) then
 !$OMP WORKSHARE
@@ -412,11 +467,12 @@ contains
 !> @param[in] nEnv Number of field envelopes (averaged mode only)
 !> @param[in] nGam Size of the caller's dGamma/dz array (averaged mode only)
 !> @param[in] qAveraged Whether the averaged-mode arrays are needed
+!> @param[in] qHasEven Whether any carried band is an even harmonic (3D only)
 
-subroutine ensureRhsWork(nElec, nWts, nEnv, nGam, qAveraged)
+subroutine ensureRhsWork(nElec, nWts, nEnv, nGam, qAveraged, qHasEven)
 
   integer(kind=ip), intent(in) :: nElec, nWts, nEnv, nGam
-  logical, intent(in) :: qAveraged
+  logical, intent(in) :: qAveraged, qHasEven
 
   if (allocated(sp2)) then
     if (size(sp2) /= nElec) call releaseRhsWork()
@@ -448,6 +504,20 @@ subroutine ensureRhsWork(nElec, nWts, nEnv, nGam, qAveraged)
       allocate(sprRes(nElec, nEnv), spiRes(nElec, nEnv), sdgamC(nGam))
     end if
 
+    if (qHasEven) then
+      if (allocated(q0rEven)) then
+        if (size(q0rEven, 1) /= nElec) then
+          deallocate(q0rEven, q0iEven, q1xrEven, q1xiEven, q1yrEven, q1yiEven, sDriveEven)
+        end if
+      end if
+      if (.not. allocated(q0rEven)) then
+        allocate(q0rEven(nElec, 2), q0iEven(nElec, 2), &
+                 q1xrEven(nElec, 2), q1xiEven(nElec, 2), &
+                 q1yrEven(nElec, 2), q1yiEven(nElec, 2), &
+                 sDriveEven(nElec))
+      end if
+    end if
+
   end if
 
 end subroutine ensureRhsWork
@@ -467,6 +537,9 @@ subroutine releaseRhsWork()
   end if
 
   if (allocated(sprRes)) deallocate(sprRes, spiRes, sdgamC)
+  if (allocated(q0rEven)) then
+    deallocate(q0rEven, q0iEven, q1xrEven, q1xiEven, q1yrEven, q1yiEven, sDriveEven)
+  end if
 
 end subroutine releaseRhsWork
 
