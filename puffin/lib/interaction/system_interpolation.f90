@@ -448,10 +448,7 @@ logical :: qAtomic
     wy8 = x_in2 * z2_in2 * invdy
     wy6 = -wy8
 
-    p = (int( (sx(i)+halfx)  / dx, kind=ip)  + 1_IP) + &
-        (int( (sy(i)+halfy)  / dy, kind=ip) * nspinDX )  + &
-        (nspinDX * nspinDY * int(sz2(i)  / dz2, kind=ip) ) - &
-        (fz2-1)*ntrndsi
+    p = xnode + (ynode - 1_ip) * nspinDX + (z2node - fz2) * ntrndsi
     p2 = p + 1_ip
     p3 = p + nspinDX
     p4 = p + nspinDX + 1_ip

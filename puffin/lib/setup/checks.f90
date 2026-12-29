@@ -827,8 +827,8 @@ end subroutine chkAveraged
 
 !> The smallest spacing, in harmonic number, between the bands averaged mode
 !> carries: the fundamental and each harmonic in harm (zero entries unused,
-!> the rest already checked by chkAvgHarmonics to be distinct odd harmonics of
-!> 3 or more).  Each band's mesh holds h +/- 1/(2 lambdarPerCell), so the
+!> the rest already checked by chkAvgHarmonics to be distinct harmonics of 2
+!> or more).  Each band's mesh holds h +/- 1/(2 lambdarPerCell), so the
 !> bands overlap once that half-width exceeds half of this.  huge with no
 !> harmonic bands, when there is nothing to overlap.
 

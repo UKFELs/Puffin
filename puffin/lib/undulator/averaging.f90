@@ -107,15 +107,16 @@
 !> which are q_x, q_y above at h = 1.  As for the fundamental, each
 !> macroparticle takes xi at its own resonance: it radiates band h at h/p2_j
 !> of the carrier, where the jitter is h xi_j with xi_j as above, 1/p2_j and
-!> all.  Even h has no slow term, because the
-!> quiver's exp(+-i theta_w) needs h +- 1 even; that holds on axis, and the
-!> off-axis harmonic coupling a 3D beam has is not carried either.  A helical
-!> undulator has xi = 0 and J_m(0) = 0 for m >= 1, so no on-axis harmonic
-!> coupling at all.  Products of two bands at different carriers average to
-!> zero, so each band couples on its own: one q^(h) per component serves the
-!> band's source and its share of dGamma/dz, energy is conserved summed over
-!> every component, and |A_perp|^2 averages to the sum of |B|^2 over all of
-!> them.  Each band diffracts at its own physical wavenumber, its envelope's
+!> all.  Even h has no slow term on axis, because the quiver's
+!> exp(+-i theta_w) needs h +- 1 even; in 3D the off-axis even-harmonic
+!> coupling is carried to first order in slow transverse momentum and
+!> transverse field slope via avgEvenCoupling / getResonantMomentumEven.  A
+!> helical undulator has xi = 0 and J_m(0) = 0 for m >= 1, so no on-axis
+!> harmonic coupling at all (its 2nd harmonic still couples off axis in 3D).
+!> Products of two bands at different carriers average to zero, so each band
+!> couples on its own: one q^(h) per component serves the band's source and
+!> its share of dGamma/dz, energy is conserved summed over every component,
+!> and |A_perp|^2 averages to the sum of |B|^2 over all of them.  Each band
 !> kz2 less f/2rho, f = band%freq (getAvgCarrierKz2).  Here f = h, the case
 !> derived above; the drive phase below is still h theta.
 !>
@@ -387,10 +388,11 @@ contains
 !> over private scalars, as getP2 is.  A helical undulator has xi = 0, both
 !> Bessel factors 1, and skips the Bessel functions.
 !>
-!> With band (the field's band), band b >= 2 fills columns 2b-1 and 2b the
-!> same way for its harmonic h, with theta -> h theta and avgJJh's Bessel
-!> factors.  Without it, or with the fundamental alone, only columns 1 and 2
-!> are touched.
+!> With band (the field's band), odd bands b >= 2 fill columns 2b-1 and 2b the
+!> same way for their harmonic h, with theta -> h theta and avgJJh's Bessel
+!> factors.  Even bands are skipped (leaving their columns in sprRes/spiRes
+!> untouched; they are handled in 3D by getResonantMomentumEven).  Without
+!> band, or with the fundamental alone, only columns 1 and 2 are touched.
 
   subroutine getResonantMomentum(sZ, sz2, sgam, sp2, eta, rho, cpl, sprRes, spiRes, band)
 
@@ -779,7 +781,8 @@ contains
 !> The averaged-mode field bands, from the avgHarmonics input: the fundamental
 !> first, then the nonzero entries in ascending order, each with its carrier
 !> exactly on its harmonic.
-!> chkAveraged has already rejected anything but distinct odd harmonics >= 3.
+!> chkAveraged has already rejected anything outside distinct harmonics >= 2
+!> (odd only in 1D; odd or even in 3D).
 
   subroutine getAvgBands(harmIn, band)
 
