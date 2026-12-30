@@ -26,7 +26,7 @@
 !!      integrated power profile ('power_h1', 'power_h3', 'power_h5', plus
 !!      their 'bandHarmonic'/'bandFreq' attributes and sum == total power) to
 !!      1e-10 of each profile's peak against the committed integrated golden
-!!      (~132 KB per case).
+!!      (~228 KB per case).
 !!   3. Each harmonic band's 3D field component separately (all 6 components:
 !!      B_x and B_y for h = 1, 3, 5), read from the full 3D dump via
 !!      readH5FieldDataOntoRootProcess3D(..., iComp=ic). A 41x41x48x12 field
