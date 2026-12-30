@@ -42,17 +42,37 @@ only one of the three that tells P2 from P3. `testPolarization.py` also checks
 the reconstructed ellipse, and that the unaveraged path still reads its two
 components verbatim.
 
-`testPolarization.py` ends by cross-checking the two layouts against each
+`testPolarization.py` also cross-checks the two layouts against each
 other on **handedness**: one physical circular field, expressed as an averaged
 envelope pair and as a resolved `(A_x, -A_y)` pair, has to come back with the
 same sign of P3. The state checks above cannot see this, since they assert
 `|P3| = 1` — circular, but not which way round. Both branches give `P3 = -1`
 pointwise across the interior, and likewise agree pointwise on a 45-degree
 linear field at a quarter-cycle phase offset (`P2 = -1`) and an elliptical
-field at non-quarter-cycle phases (`P2 = +1/2`, `P3 = +sqrt(3)/2`). Note that
-this is a *relative* check: both branches could still be consistently
-backwards, as nothing yet ties the sign to the undulator field that produces
-it (#143).
+field at non-quarter-cycle phases (`P2 = +1/2`, `P3 = +sqrt(3)/2`). This
+is a *relative* check: agreeing, both branches could still be consistently
+backwards.
+
+What fixes the sign is the undulator (#143). The last section of
+`testPolarization.py` starts from the magnetic field of the `'helical'` type,
+`bx = cos`, `by = sin`, takes the Lorentz force on an electron and the light it
+lays down along its velocity, and requires the signed P3 of both layouts;
+reversing `bx` has to reverse it. `test/testHandedness.pf` runs the same chain
+through the solver's own field, electron and source routines, in both modes.
+
+So, for reading a Stokes plot:
+
+| | `'helical'` undulator | `bx` reversed |
+|---|---|---|
+| Field at a fixed point, travelling along +z | turns from x towards y | from y towards x |
+| Envelopes | `Ãy = +i Ãx` | `Ãy = -i Ãx` |
+| Helicity | positive | negative |
+| IEEE / optics convention | right / left | left / right |
+| **P3 as plotted** | **-1** | **+1** |
+
+P3 (and P2) carry the opposite sign to the one `A_y`'s own phase would give,
+because the unaveraged dump stores `-A_y` and the scripts take the phase of what
+is stored.
 
 `testPolarizationHilbert.py` additionally cross-validates: one physical field
 is built, the resolved version handed to the existing Hilbert path and the

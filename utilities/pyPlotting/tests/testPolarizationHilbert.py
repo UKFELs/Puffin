@@ -84,9 +84,10 @@ magy, phasey, freqy = ph.getMagPhaseEnvelope(envelope(1j), 0, 0, 1, KZ2,
 s0 = magx**2 + magy**2
 ck.check('P1 = 0', (magx**2 - magy**2) / s0, 0.0, tol=1e-14)
 ck.check('P2 = 0', 2 * magx * magy * numpy.cos(phasex - phasey) / s0, 0.0)
-ck.check('|P3| = 1  (fully circular)',
-         numpy.abs(2 * magx * magy * numpy.sin(phasex - phasey) / s0), 1.0,
-         tol=1e-14)
+# Signed: this is the handedness of the 'helical' undulator's light, as
+# testPolarization.py derives it from the magnetic field.
+ck.check('P3 = -1  (fully circular)',
+         2 * magx * magy * numpy.sin(phasex - phasey) / s0, -1.0, tol=1e-14)
 ck.check('both components report one frequency', freqy, freqx, tol=1e-9)
 
 print('planar, Atilde_y = 0')
