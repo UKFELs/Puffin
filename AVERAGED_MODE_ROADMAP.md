@@ -15,10 +15,11 @@ cases in `benchmark/averaged/README.md`, its inputs and outputs may still change
 every averaged run prints a warning saying so (`chkAveraged`). The docs and READMEs say
 the same.
 
-**Current state:** 1D and 3D, any undulator polarisation (W3b, merged in #146), and optional odd-harmonic bands (W3c, `feature/avg-harmonics`).
-The 1D mode is on `feature/period-averaged` and in review as UKFELs/Puffin#131; 3D and the
-compatibility guards are on `feature/averaged-3d`, branched from it. The default
-(unaveraged) path is byte-identical to `dev` throughout.
+**Current state:** 1D and 3D, any undulator and seed polarisation (W3b, #146), per-particle
+detuned-lattice / taper coupling (#149), odd-harmonic bands (W3c, #148), per-band power
+diagnostics (#176), 3D harmonic-band diffraction e2e tests (#177), and first-order 3D
+even-harmonic bands (#179, #181) are all merged into `dev`. The default (unaveraged) path
+stays bit-exact throughout.
 
 **Governing constraint:** this is a *mode*, never a replacement. The unaveraged solver is
 Puffin's reason to exist; every change here must leave it bit-exact.
@@ -30,28 +31,32 @@ section of `doc/manual.tex`. The accuracy map and its harness are in `benchmark/
 
 ## Status summary
 
-| # | Workstream | Status | Depends on | Issue |
+| # | Workstream | Status | Depends on | Issue / PR |
 |---|------------|--------|-----------|-------|
-| W1 | Land the 1D mode on `dev` | **In review** — PR #131 open against `dev` | — | #131 |
-| W2 | 3D | **Done** — validated against the unaveraged solver | — | — |
-| W3a | Polarisation field grids, planar + helical only | **Done** — nComp = 2, second component slaved | #107 ✅ | #129 |
-| W3b | General polarisation coupling (elliptical) | **Done**, merged in #146, validated 1D + 3D | W3a ✅ | #129 |
-| W3c | Odd-harmonic bands (`avgHarmonics`) | **Done** on `feature/avg-harmonics`; 3rd validated to 0.6% in 1D, 5th 17% low and not understood | W3b ✅ | #129 |
-| W4 | Compatibility: periodic mesh, lattices, restart | **Done** — guards in, one `dev` bug left open | — | — |
-| W5 | Diagnostics, dump metadata and viz tools | **Done** | — | — |
-| W6 | Finish the accuracy map | Partly done — 1D SASE validated, harmonic back-action measured (negligible); rho scan and the 5th-harmonic gap left | — | #130 |
-| W7 | Housekeeping: buffer bug, benchmarks, defaults | Partly done — on hold | — | #128 |
+| W1 | Land the 1D mode on `dev` | **Done** — merged in #131 | — | #131 |
+| W2 | 3D | **Done** — merged in #134; validated against unaveraged | W1 ✅ | #134 |
+| W3a | Polarisation field grids, planar + helical only | **Done** — merged in #139 (`tFieldValues`, `nComp = 2`) | #107 ✅ | #139 |
+| W3b | General polarisation coupling (elliptical) | **Done** — merged in #146, validated 1D + 3D | W3a ✅ | #146 |
+| W3c | Odd-harmonic bands (`avgHarmonics`) | **Done** — merged in #148; 3rd validated to 0.6% in 1D, 5th 17% low and not understood; 3D diffraction e2e in #177 | W3b ✅ | #129 ✅, #148, #177 |
+| W3d | 3D even harmonics & band descriptor | **Part B done** — `tAvgBand` descriptor (#166), first-order 3D even harmonics (#179, #181), B5 decision to stay at first order. **Parts A3 & C open** (real-valued carrier, per-band z2 sampling) | W3c ✅ | #155, #178 |
+| W4 | Compatibility: periodic mesh, lattices, detuning/tapers, restart | **Done** — guards in (#134), detuned/taper per-particle `xi/p2` in #149; one `dev` bug left open (#132) | — | #149, #132 |
+| W5 | Diagnostics, dump metadata and viz tools | **Done** — metadata & viz (#134), per-band power datasets & viz (#176), phase-wrap fix (#182); handedness test open (#143) | — | #176, #143 |
+| W6 | Finish the accuracy map | Partly done — 1D planar SASE validated, harmonic back-action measured (negligible), 1D CSE in open PR #163; rho scan (#130), helical SASE (#141), A-term, 5th-harmonic gap, and 3D SASE left | — | #130, #141, PR #163 |
+| W7 | Housekeeping: buffer bug, benchmarks, defaults | Partly done — scaled 3D averaged decks in #162; `calcBuff` / exit-0 (#128), `NBZ2_G`, and mesh defaults (#140) open | — | #128, #140 |
 
-Raised by this work and not yet filed:
+Raised by this work:
 
-| what | where | who owns it |
+| what | where | status / owner |
 |---|---|---|
-| Periodic meshes with under 2 active nodes per rank fail, and corrupt `/power`, in both solver modes; temporal meshes are exact | W4 | `dev` — filed as #132 |
-| `NBZ2_G` sizes the z2 absorbing boundary in nodes, not length | W2, W7 | with W7 |
-| A failed field rearrangement exits with status 0 | W7 | with W7 |
+| Periodic meshes with under 2 active nodes per rank fail, and corrupt `/power`, in both solver modes; temporal meshes are exact | W4 | `dev` — open as #132 |
+| `NBZ2_G` sizes the z2 absorbing boundary in nodes, not length | W2, W7 | open (with W7 / #172) |
+| A failed field rearrangement exits with status 0 | W7 | open as #128 |
 | `shuntBeam` places the beam a tenth of a *field* cell from the mesh start, so the same beam sits at a different z2 origin in the two modes | W6 | benign; documented in `compare_sase.py` |
-| Planar and elliptical Bessel factor evaluated for the carrier: radiation at a red-detuned module's own resonance f was under-coupled (needs JJ(f xi)) | W4, W6 | **fixed** — xi per particle at its own resonance, `xi_j / p2_j`; planar and elliptical goldens regenerated |
-| With no lattice file `zundtype_arr(1)` is never set, so `initUndulator` makes `zUndType_G` 32 NULs and the main-input type runs as `'puffin'` with fx, fy | — | `dev`, both modes; filed as UKFELs/Puffin#150 |
+| Planar and elliptical Bessel factor evaluated for the carrier: radiation at a red-detuned module's own resonance f was under-coupled (needs JJ(f xi)) | W4, W6 | **fixed** in #149 — `xi_j / p2_j`; planar and elliptical goldens regenerated |
+| With no lattice file `zundtype_arr(1)` is never set, so `initUndulator` makes `zUndType_G` 32 NULs and the main-input type runs as `'puffin'` with fx, fy | — | **fixed** on `dev` in PR #183 (#150) |
+| `plotPolarization` reflected negative phases instead of wrapping | W5 | **fixed** on `dev` in PR #182 (#142); unblocks handedness test #143 |
+| `m_trapz` / `m_trapz2D` in `av_write.f90` use single-precision `real` | W3c / #177 | open as #180 |
+| Omitted longitudinal paraxial field $E_z$ breaks co-tilt invariance for planar/elliptical 3D even harmonics | W3d / #155 | open design decision as #178 |
 
 ---
 
@@ -72,16 +77,13 @@ Anything below must preserve these, and they are cheap to check:
 
 ## W1 — Land the 1D mode
 
-**Submitted, and open for review: UKFELs/Puffin#131 against `dev`.** The decision recorded
-here — submit now rather than hold for the ~1% planar residual — was taken that way, on the
-grounds that the diff was already 22 files and that later work should build on a merged base.
-The residual stays documented and tracked (#130, #129) rather than unknown.
+**Done — merged into `dev` in UKFELs/Puffin#131 (`33c8eec`).** The decision recorded
+here — merge without holding for the ~1% planar residual — was taken on the grounds that
+later work should build on a merged base. The residual stays documented and tracked (#130).
 
 Everything else it needed is in place: opt-in, default bit-exact, unit and e2e suites passing,
-manual and benchmark documentation written.
-
-W2 and W4 are built on the PR branch rather than on `dev`, so they will need a rebase if #131
-picks up review changes.
+manual and benchmark documentation written. W2 (#134), W3 (#139, #146, #148, #166, #179),
+W4 (#149), and W5 (#176) have all since landed on `dev`.
 
 ## W2 — 3D
 
@@ -178,7 +180,7 @@ already means `(A_x, -A_y)`. The `aperp` dataset's 4th dimension is
 `2*nComp`, and `/runInfo` carries `nFieldComp` and `fieldCompMeaning`. Until
 W3b, component 2 was slaved to component 1 (`setAvgSlavedComp`, now removed).
 
-### W3b — the general coupling. Done, on `feature/elliptical-averaged`.
+### W3b — the general coupling. Done — merged in #146.
 
 Both components are driven, each with its own coupling, so any undulator
 polarisation and any seed polarisation runs. The guard in `chkAveraged` and
@@ -306,7 +308,7 @@ and multi-energy beams. Not started. Harmonic bands are W3c, below.
   `x <-> y` symmetric, so it should not be expected to come out as a transposed
   pair.
 
-### W3c — harmonic bands. Done, on `feature/avg-harmonics`.
+### W3c — harmonic bands. Done — merged in #148 (odd) and #179 (3D even).
 
 `avgHarmonics = 3, 5` in `&MDATA` carries those odd harmonics as extra bands,
 one Cartesian pair each on the same component axis: `nComp = 2 * nBands`,
@@ -383,12 +385,12 @@ aliased values too (3% and 12%).
 - The 5th-harmonic gap. Next candidates: terms second order in the
   figure-of-eight (h^2 larger at the 5th), and the fundamental field's coupling
   to the 5th through the even-harmonic bunching that goes with the A-term.
-- The viz tools and `compare_sase.py` / `compare3d.py` read only the
-  fundamental's two components; `/power` and `/Intensity` sum every band. No
-  per-band integrated output exists yet; band powers come from `/aperp`.
+- Per-band integrated power datasets (`power_h*`, `powerSI_h*`) and viz support
+  are now **done** (PR #176, #152); `compare_sase.py` / `compare3d.py` still
+  read only the fundamental's two components.
 - The separate-dataset field writer (`hdf5_puff.f90`, `qSep`) names harmonic
   datasets `_h3x`, `_h3y`, ..., but nothing sets `qSeparateStepFiles_G` from the
-  input, so that path is unreachable and untested.
+  input, so that path is unreachable and untested (removal tracked in #106).
 - **Bands overlap below `lambdarPerCell = 0.5`.** Each band's mesh then holds
   more than +/-1 carrier frequency about its harmonic, and radiates everything
   there with its own coupling: on #149's case B (0.125, a module at 0.75 of
@@ -402,13 +404,21 @@ aliased values too (3% and 12%).
   fundamental in band but takes band h out is warned about. When h times the
   shift exceeds 1 carrier frequency no `lambdarPerCell` can hold that band
   without the bands overlapping, and the warning says so.
-- 3D: runs (2 ranks, diffraction per band, B_y of each harmonic band exactly
-  zero for planar). On #149's 3D lattice cases at 12 macroparticles per
-  wavelength the bands move the fundamental by under 0.1% (A) and ~1% (C),
-  and at saturation (C) the 3rd harmonic agrees to 11%. Before saturation (A)
-  the unaveraged 3D spectrum has 5th and 6th harmonics above the 3rd and a 2nd
-  15x the 1D one, which looks numerical; its convergence with the transverse
-  mesh is the next step before it can serve as a reference.
+- **3D diffraction & even harmonics (resolved after #148).** 3D harmonic-band
+  diffraction is now pinned by three 3D e2e suites (`avg_harm_3d_planar`,
+  `avg_harm_3d_elliptical`, `avg_harm_3d_local`, PR #177). The spurious 2nd/5th/6th
+  harmonics seen before saturation in #148's unaveraged 3D reference were traced
+  in #155 step B1 to `1/N_p` transverse macroparticle discreteness noise at
+  `nseqparts = 61` (raising to `3841` restores physical ordering and monotonic
+  transverse-mesh convergence). First-order 3D even-harmonic bands (`avgEvenCoupling`
+  + slope gather/scatter `getInteract_3D_slope`) merged in PR #179 and were
+  documented in PR #181; step B5 concluded that staying at first order is
+  sufficient (higher even harmonics are already nonzero at first order for planar/elliptical
+  and physically negligible for helical). Whether to add paraxial $E_z$ to restore
+  planar/elliptical co-tilt invariance is tracked in #178.
+- **Real-valued carrier frequencies and per-band `z2` sampling** are tracked in
+  #155 (step A2 — `tAvgBand {freq, harm}` descriptor — merged in PR #166; Parts A3
+  and C remain open). Strongly non-harmonic bands are a separate design question (#164).
 - #149's lattice figures ran at 4 macroparticles per wavelength (1D), which
   aliases the harmonics in both solvers. At 16, 1D A's gap is 2.6% not 4.4%,
   and 1D C's end bunching 0.941 not 0.880; the manual's taper bunching figures
@@ -837,31 +847,35 @@ fixed in passing.
 
 ## Where things stand
 
-Done, in order of landing:
+Done, in order of landing on `dev`:
 
-1. **W1** — 1D mode written, validated and submitted as #131. In review.
-2. **W2** — 3D. Averaged natural focusing and the diffraction carrier offset, validated
-   against the unaveraged solver on focusing (2e-5), diffraction (1.2%) and a full mesh-
-   refinement scan showing the residual converging away. 17x faster than the unaveraged
-   solver at its own default mesh, 126x against the mesh it needs to converge.
-3. **W4** — compatibility. Guards against the silently-wrong inputs; periodic meshes,
-   multi-module lattices, drifts and chicanes each checked against the unaveraged solver.
-4. **W5** — dump metadata saying which mode wrote a file and what its arrays mean, and viz
-   tools that read it instead of guessing.
-5. **W6, in part** — 1D SASE, the case every earlier validation was missing. Validated from
-   shot noise past saturation against a mesh-refinement series: gain length to 0.16%,
-   saturation power to 1.2%, spectral centre to 1e-5, bunching to 1.6%, at 44x the speed.
-   The rho scan is still open; the harmonic question is answered by W3c.
+1. **W1** — 1D mode written, validated and merged in #131.
+2. **W2** — 3D (averaged natural focusing, diffraction carrier offset) merged in #134;
+   17x faster than unaveraged at its default mesh, 126x against the converged mesh.
+3. **W4** — compatibility guards, periodic/lattice/drift/chicane validation (#134), and
+   per-particle `xi_j / p2_j` for detuned modules and tapers (#149).
+4. **W5** — dump metadata, averaged-aware viz tools (#134), per-band power datasets &
+   viz (#176), and `plotPolarization` phase-wrap fix (#182).
+5. **W3** — field storage (`tFieldValues`, #139), general elliptical polarisation (#146),
+   odd-harmonic bands (#148), `tAvgBand {freq, harm}` descriptor (#166), 3D harmonic
+   diffraction e2e tests (#177), and first-order 3D even harmonics (#179, #181).
+6. **W6, in part** — 1D planar SASE validated from shot noise past saturation (gain length
+   to 0.16%, saturation power to 1.2%, spectral centre to 1e-5, bunching to 1.6%, at 44x
+   the speed); harmonic back-action measured (negligible); 1D helical CSE benchmarked in
+   open PR #163.
 
-Not done, in suggested order:
+Open, tracked in GitHub issues:
 
-6. **W7** — housekeeping. On hold pending a decision on the `calcBuff` rounding; the
-   `NBZ2_G` and exit-status items found during W2 and W4 are parked with it.
-7. **W3** — done: elliptical (W3b, #146) and odd-harmonic bands (W3c,
-   `feature/avg-harmonics`). Two-colour bands remain.
-8. **W6** — close out the accuracy map: the rho scan, the A-term, and the 5th-harmonic gap
-   W3c found. 3D SASE and helical SASE are now the cheapest additions,
-   since the 1D harness and its guard rails exist.
+1. **W7 housekeeping & correctness** — `calcBuff` rounding & non-zero exit on failed
+   rearrangement (#128), `NBZ2_G` node-count scaling (with #172), mesh defaulting/validation
+   (#140), handedness test (#143, now unblocked by #182), and double-precision `m_trapz`
+   (#180). Scaled 3D averaged decks landed in #162; a quick averaged case in
+   `run_benchmarks.py` is still open.
+2. **W6 accuracy map** — helical 1D SASE refined reference (#141), `rho` scan for the ~1%
+   planar residual (#130), A-term, 5th-harmonic gap, 3D SASE, and landing PR #163 (1D CSE).
+3. **W3d / #155 follow-ups** — decide on paraxial $E_z$ for 3D even harmonics (#178),
+   decide on strongly non-harmonic bands (#164), and remaining #155 parts (A3 real-valued
+   carrier frequency; C independent z2 cell size per band).
 
 Separately, and not part of this programme: **periodic meshes with fewer than two z2 nodes
 per rank fail on `dev`** (see W4) — filed as UKFELs/Puffin#132. It affects the unaveraged
@@ -873,7 +887,7 @@ shared parallel code that the unaveraged e2e goldens depend on.
 
 Honest limits of what has been shown, rather than open tasks:
 
-- **SASE is validated in 1D, and that changed the picture rather than confirming it.**
+- **SASE is validated in 1D (planar), and that changed the picture rather than confirming it.**
   Planar, from shot noise, past saturation: gain length to 0.16%, saturation power to 1.2%,
   spectral centre to 1e-5, bunching to 1.6% against the unaveraged solver at
   `nodesPerLambdar = 48` — see W6. Three things in this list were wrong. The two solvers do
@@ -886,22 +900,17 @@ Honest limits of what has been shown, rather than open tasks:
   and its spikes are hundreds of wavelengths long, so the growth rate holds to 0.3% even at
   8 wavelengths per cell. What SASE did expose is that the saturated field, not the growth
   rate, is what a coarse envelope mesh loses.
-- **Every 3D validation is helical or plane-pole, seeded, noise-free, and flat-top**, and so
-  is every 1D validation but the SASE one. 3D SASE has not been run, nor has a second rho,
-  nor helical SASE, nor a bunch with ends sharp on the carrier scale. The `sSigEj_G` scan
-  shows the residual does not track the edge length over a 40x range, not that a square end
-  would be carried.
+- **Every 3D validation is seeded, noise-free, and flat-top** (helical, plane-pole,
+  elliptical, detuned lattices, and periodic 2nd-harmonic decks), and so is every 1D
+  validation except planar SASE (plus 1D helical CSE in open PR #163). 3D SASE has not
+  been run, nor has a second rho (#130), nor a refined-reference helical 1D SASE (#141).
 - **The unaveraged reference is itself still drifting** wherever these residuals are quoted.
   At `nodesPerLambdar = 48` the SASE gain length still moves 0.4% per mesh halving, so the
   0.16% is a limit approached, not a converged value — the same caveat the seeded study's
   ~1% planar remainder carries, and the two are the same size.
-- **The seed has to be a polarisation one envelope can hold.** Not a limit so much as a trap,
-  and the one that produced the only wrong finding in this programme: a linear seed on a
-  helical undulator silently loses half its power, because `u+ = 0` there and the opposite
-  helicity cannot be represented. `getSeed` warns now, and `compare3d.py` checks the ratio at
-  zbar = 0. A comparison that does not start at 1.0 is not a comparison.
 - **Undulator ends are untested in 3D and across modules.** `getAvgEnvelope` uses the `by`
-  ramp for both components, while the helical `bx` ramp has a different shape — a phase
-  difference that would recur at every module boundary with `qUndEnds` on, rather than once.
+  ramp for both components, while the helical `bx` ramp has a different shape (#147) — a
+  phase difference that would recur at every module boundary with `qUndEnds` on, rather
+  than once.
 - **Saturation is not validated, and should not be expected to agree.** The 3D deck is run
   far enough to start rolling over precisely so the divergence is visible in the series.
