@@ -25,12 +25,8 @@
 !!   2. The integrated total power profile 'power' AND each harmonic band's
 !!      integrated power profile ('power_h1', 'power_h3', 'power_h5', plus
 !!      their 'bandHarmonic'/'bandFreq' attributes and sum == total power) to
-!!      1e-6 of each profile's peak against the committed integrated golden
-!!      (~132 KB per case). 1e-6 (rather than 1e-10) is used here because
-!!      fPower_3D -> m_trapz2D/m_trapz in av_write.f90 accumulates in default
-!!      32-bit real, so Linux x86_64 and macOS arm64 can differ by single-
-!!      precision ULPs (~1e-7). All double-precision quantities below stay at
-!!      1e-10.
+!!      1e-10 of each profile's peak against the committed integrated golden
+!!      (~132 KB per case).
 !!   3. Each harmonic band's 3D field component separately (all 6 components:
 !!      B_x and B_y for h = 1, 3, 5), read from the full 3D dump via
 !!      readH5FieldDataOntoRootProcess3D(..., iComp=ic). A 41x41x48x12 field
@@ -78,12 +74,7 @@ module @AVGHARM_MODULE@
   integer(kind=ip), parameter :: N_BANDS      = 3_ip
   integer(kind=ip), parameter :: BAND_HARMS(N_BANDS) = [1_ip, 3_ip, 5_ip]
 
-  real(kind=wp), parameter :: tol    = 1.0e-10_wp
-  ! fPower_3D uses single-precision m_trapz/m_trapz2D in av_write.f90, so
-  ! integrated 3D power can shift by single-precision ULPs (~1e-7) across
-  ! compilers/architectures (e.g. Linux x86_64 vs macOS arm64 FMA). Tighten
-  ! back to 1e-10 when UKFELs/Puffin#180 promotes m_trapz/m_trapz2D to wp.
-  real(kind=wp), parameter :: powTol = 1.0e-6_wp
+  real(kind=wp), parameter :: tol = 1.0e-10_wp
 
   character(len=*), parameter :: caseName = '@AVGHARM_CASE@'
   logical, parameter :: qExpectY = @AVGHARM_EXPECT_Y@
@@ -251,7 +242,7 @@ contains
 
     if (tProcInfo_G%qroot) then
       @assertTrue(maxval(abs(ePower)) > 0.0_wp)
-      @assertEqual(ePower, power, powTol * maxval(abs(ePower)))
+      @assertEqual(ePower, power, tol * maxval(abs(ePower)))
       powerSum = 0.0_wp
     end if
 
@@ -283,7 +274,7 @@ contains
 
       if (tProcInfo_G%qroot) then
         @assertTrue(maxval(abs(ePowerB)) > 0.0_wp)
-        @assertEqual(ePowerB, powerB, powTol * maxval(abs(ePowerB)))
+        @assertEqual(ePowerB, powerB, tol * maxval(abs(ePowerB)))
         powerSum = powerSum + powerB
       end if
     end do

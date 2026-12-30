@@ -55,7 +55,7 @@ Raised by this work:
 | Planar and elliptical Bessel factor evaluated for the carrier: radiation at a red-detuned module's own resonance f was under-coupled (needs JJ(f xi)) | W4, W6 | **fixed** in #149 — `xi_j / p2_j`; planar and elliptical goldens regenerated |
 | With no lattice file `zundtype_arr(1)` is never set, so `initUndulator` makes `zUndType_G` 32 NULs and the main-input type runs as `'puffin'` with fx, fy | — | **fixed** on `dev` in PR #183 (#150) |
 | `plotPolarization` reflected negative phases instead of wrapping | W5 | **fixed** on `dev` in PR #182 (#142); unblocks handedness test #143 |
-| `m_trapz` / `m_trapz2D` in `av_write.f90` use single-precision `real` | W3c / #177 | open as #180 |
+| `m_trapz` / `m_trapz2D` in `av_write.f90` used single-precision `real`, so 3D `/power` was good to ~1e-7 only | W3c / #177 | **fixed** (#180); 3D power goldens regenerated |
 | Omitted longitudinal paraxial field $E_z$ breaks co-tilt invariance for planar/elliptical 3D even harmonics | W3d / #155 | open design decision as #178 |
 
 ---
@@ -868,9 +868,8 @@ Open, tracked in GitHub issues:
 
 1. **W7 housekeeping & correctness** — `calcBuff` rounding & non-zero exit on failed
    rearrangement (#128), `NBZ2_G` node-count scaling (with #172), mesh defaulting/validation
-   (#140), handedness test (#143, now unblocked by #182), and double-precision `m_trapz`
-   (#180). Scaled 3D averaged decks landed in #162; a quick averaged case in
-   `run_benchmarks.py` is still open.
+   (#140), and handedness test (#143, now unblocked by #182). Scaled 3D averaged decks
+   landed in #162; a quick averaged case in `run_benchmarks.py` is still open.
 2. **W6 accuracy map** — helical 1D SASE refined reference (#141), `rho` scan for the ~1%
    planar residual (#130), A-term, 5th-harmonic gap, 3D SASE, and landing PR #163 (1D CSE).
 3. **W3d / #155 follow-ups** — decide on paraxial $E_z$ for 3D even harmonics (#178),
