@@ -26,7 +26,7 @@ infrastructure handles (`tProcInfo_G`, `tTransInfo_G`, `tErrorLog_G`) global.
 | 4 | ✅ DONE | Field mesh | `tFieldMesh` in `UndSection` |
 | 5 | ✅ DONE | FEL physics | `tFELPhysics` in `UndSection` |
 | 6 | ✅ DONE | Flags & IO | `tSimulationFlags` & `tOutputConfig` in `UndSection` |
-| 7 | ✅ DONE | Final cleanup | `qResume_G`→local, `tInitData_G`→local; remaining globals documented |
+| 7 | ✅ DONE | Final cleanup | Remaining globals documented; `qResume_G`/`tInitData_G` still bridged on resume |
 | 7b | ✅ DONE | Split tFELPhysics | Replace with `tFELFrame` + `tUndulator` |
 | 8 | ✅ DONE | Architectural lift | Types owned by `puffin_main`, passed to all element routines |
 | 9 | ✅ DONE | RK4 chain threading | `tUndulator`/`tFELFrame`/`tSimulationFlags` threaded through full RK4 chain; dead `m2col` removed |
@@ -328,10 +328,12 @@ by `getLocalFieldIndices`. `ParaField`'s public list is now routines only; what 
 module state there is MPI scratch belonging to the transfers.
 
 **`tRK4Workspace`** replaced `RK4int`'s 31 module arrays, which now has no module variables
-at all. Its field half is indexed by envelope and stage — `work%env(ie)%A_r(node, 0:3)`,
-`dadz_r(node, 0:2)`, and `in_r(node)` for the inner-mesh field carried between steps. The
-beam scratch stays named rather than stage-indexed: one bunch however many envelopes, and
-the roles are irregular (`d*t` holds k2 then k4, `d*m` accumulates k2+k3).
+at all. Its field half is indexed by node, envelope, and stage — `work%A_r(node, nEnv, 0:3)`,
+`work%dadz_r(node, nEnv, 0:2)`, and `work%in_r(node, nEnv)` for the inner-mesh field carried
+between steps (flattened from per-envelope sub-arrays when general polarisation and harmonic
+bands landed in #146/#148). The beam scratch stays named rather than stage-indexed: one bunch
+however many envelopes, and the roles are irregular (`d*t` holds k2 then k4, `d*m` accumulates
+k2+k3).
 
 Two decisions worth knowing before extending this:
 
@@ -345,16 +347,13 @@ Two decisions worth knowing before extending this:
   diffraction step, `outer2Inner` re-seeds afterwards. The inner mesh is a working copy whose
   lifetime is exactly the workspace's.
 
-`nEnv` is fixed at 1 and the allocation loops over it, so an elliptical undulator or a
-harmonic band is `env(2)` rather than a second set of arrays — see W3 in
-`AVERAGED_MODE_ROADMAP.md` and #129.
-
-Not done here, and left for W3: `derivs` and `getrhs` still take the stage arrays
-positionally (18 arguments each). Collapsing them to `(sz, istage, work, ctx)` is what lets
-the envelope loop live *inside* `getrhs`, which is where it belongs — node location and
-interpolation weights are shared across envelopes, and the energy balance needs every
-envelope summed into `dGamma/dz` in the same pass. With one envelope there is no loop to
-justify the change, so it belongs with the physics that needs it.
+`tFieldValues` now carries `nComp`, `nEnv` (`= nComp`), and `type(tAvgBand), allocatable :: band(:)`
+(#139, #146, #148, #166), with 2D arrays `ac_r(:,:)` etc. indexed `(node, component)` — 1
+unaveraged, `2 * size(band)` in averaged mode. `derivs` and `getrhs` take 2D field arrays
+`sAr(:,:)` / `sAi(:,:)` indexed `(node, envelope)` and loop over `1:ctx%field%nEnv` inside
+`getrhs` so node location, interpolation weights, and energy balance are shared across every
+envelope and band. (They still take the stage arrays positionally rather than collapsing to
+`(sz, istage, work, ctx)`.)
 
 ---
 
@@ -362,11 +361,11 @@ justify the change, so it belongs with the physics that needs it.
 
 ```
 make -C build -j4
-ctest --output-on-failure
+ctest --output-on-failure --test-dir build/
 ```
 
-Both `puffin_basic_tests` (unit) and `puffin_e2e_tests` (MPI, 2 processes) must pass.
-The e2e test verifies numerical results to 1e-10 tolerance.
+Both `puffin_basic_tests` (unit) and the default MPI/serial e2e suites must pass (`1e-10`
+tolerance on e2e goldens). See `AGENTS.md` for slow/big tiers and serial builds.
 
 ---
 
@@ -408,7 +407,9 @@ Not everything remaining is debt. These are deliberate:
 | `tErrorLog_G` | Error log handle |
 | `NX_G`, `NY_G`, `NZ2_G`, `sLengthOfElm*_G`, `ntrnds_G`, … | Mesh dimensions — duplicated in `ctx%mesh`, which is what new code should read. Removing the globals means threading `ctx` through the macroparticle generation and MASP/dist input paths |
 | `sElX_G` … `sElGam_G` | The macroparticle arrays. Duplicated in `ctx%electrons`; the same threading job, and the larger half of it |
-| MPI transfer scratch in `ParaField` | `recvs_*`/`displs_*`, `lrank_v`, `tmp_A` — belongs to the transfers, not to the field |
+| `qResume_G`, `tInitData_G` | Resume flag and restart metadata, still module globals in `deriv_globals.f90` (read in `setup.f90`, `h5_in.f90`, `puffin_module.f90`, and `undulator.f90`, with `ctx%init_data` populated from `tInitData_G`) |
+| Init-time lattice/undulator globals (`zMod`, `zundtype_arr`, `fx_G`, `fy_G`, …) | Written by setup/init and bridged into `ctx` via `adapter_globals.f90`; runtime integration reads `ctx` |
+| MPI transfer scratch in `ParaField` | `recvs_*`/`displs_*`, `lrank_v`, `tmp_A`, `spare_*` — belongs to the transfers, not to the field |
 
 The beam arrays are the obvious next target if this migration continues: they are the last
 large block of simulation data still reached through `use Globals`, and `tElectronCloud`

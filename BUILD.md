@@ -149,6 +149,13 @@ cmake -DENABLE_PARALLEL:BOOL=TRUE -DCMAKE_INSTALL_PREFIX:PATH=/home/user/gitroot
 export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/path/to/shared/hdf5/lib/directory/
 ```
 
+6. **Slow parallel HDF5 writes with OpenMPI 3.x / 4.x on distributed filesystems:** Recent OpenMPI versions default to `ompio` for MPI-I/O, which can make full parallel HDF5 dumps very slow on shared/distributed filesystems (MPICH / Intel MPI use `romio` and are unaffected). Switching OpenMPI back to `romio` works around it (see UKFELs/Puffin#87):
+```sh
+export OMPI_MCA_io=^ompio
+export OMPI_MCA_fs_ufs_lock_algorithm=3
+```
+or pass `--mca io ^ompio --mca fs_ufs_lock_algorithm 3` to `mpirun`.
+
 ## Building HDF5 and FFTW3 manually
 
 If running on a HPC machine, you'll likely have admins maintaining these libraries. On local machines for 1D runs or smaller 3D runs, it'll usually be easier to install these libraries via the distribution's package manager. However, if you really need to, for total control, you can build and install these yourself from source.
