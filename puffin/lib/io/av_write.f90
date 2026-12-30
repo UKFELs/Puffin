@@ -295,7 +295,7 @@ contains
 !> @params[in] y Coordinates of mesh nodes in y
 !> @params[in] fxy 2D function to integrate (values on the mesh)
 
-   real function m_trapz2D(x, y, fxy)
+   real(kind=wp) function m_trapz2D(x, y, fxy)
 
       implicit none (type, external)
 
@@ -328,7 +328,7 @@ contains
 !> @params[in] x Coordinates of mesh nodes in x
 !> @params[in] y Function y(x) at mesh points
 
-   real function m_trapz(x, y, lower, upper)
+   real(kind=wp) function m_trapz(x, y, lower, upper)
 
       implicit none (type, external)
 
@@ -351,7 +351,7 @@ contains
       m_trapz = 0.0_WP
 
       do i = l,u-1
-         m_trapz = m_trapz + (x(i+1)-x(i))*(y(i+1)+y(i))/2.0
+         m_trapz = m_trapz + (x(i+1)-x(i))*(y(i+1)+y(i))/2.0_WP
       end do
 
    end function m_trapz

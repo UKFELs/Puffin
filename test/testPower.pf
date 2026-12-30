@@ -254,7 +254,10 @@ contains
 
 
   !> Averaged with harmonic bands (3D): per-band transverse integration matches
-  !! independent single-band integration and sums to total power.
+  !! independent single-band integration, sums to total power, and equals the
+  !! trapezoidal rule written out here in double precision. The last check is
+  !! at round-off, so it fails if any part of the transverse integral is done
+  !! in single precision, as it was before UKFELs/Puffin#180.
 
   @test
   subroutine testAvgPowerPerBand3D()
@@ -264,8 +267,9 @@ contains
 
     type(tFieldValues) :: field, single
     integer(kind=ip), parameter :: nx = 3_ip, ny = 3_ip, nz = 5_ip, ntr = nx * ny
-    integer(kind=ip) :: j, ic, ib
+    integer(kind=ip) :: j, ic, ib, ix, iy, iz
     real(kind=wp) :: power(nz), powerOnly(nz), bandPow(nz, 2), refBand(nz)
+    real(kind=wp) :: trapzPow(nz), wx, wy
 
     NX_G = nx
     NY_G = ny
@@ -310,6 +314,22 @@ contains
 
     @assertTrue(all(power == powerOnly))
     @assertEqual(0.0_wp, maxval(abs(sum(bandPow, dim=2) - power)), 1.0e-13_wp)
+
+!   Check the total against the trapezoidal rule: weight 1/2 on an edge node.
+
+    trapzPow = 0.0_wp
+    do iz = 1_ip, nz
+      do iy = 1_ip, ny
+        wy = merge(0.5_wp, 1.0_wp, iy == 1_ip .or. iy == ny) * sLengthOfElmY_G
+        do ix = 1_ip, nx
+          wx = merge(0.5_wp, 1.0_wp, ix == 1_ip .or. ix == nx) * sLengthOfElmX_G
+          j = ix + nx * (iy - 1_ip) + ntr * (iz - 1_ip)
+          trapzPow(iz) = trapzPow(iz) + &
+            wx * wy * sum(field%ac_r(j, :)**2 + field%ac_i(j, :)**2)
+        end do
+      end do
+    end do
+    @assertEqual(0.0_wp, maxval(abs(power - trapzPow)), 1.0e-14_wp)
 
 !   Check each band against a 2-component field holding only that band.
 
