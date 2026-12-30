@@ -12,8 +12,8 @@
 !!  of ramp out - and a seed, so the beam and field both move: zbar = 0.75,
 !!  0.75 gain lengths, the power moving by 1-2%, far from saturation.
 !!
-!!  'puffin' type at sux = 0.5, suy = 1. Its bx ramp is the one in
-!!  UKFELs/Puffin#147; fixing that will move this golden, deliberately.
+!!  'puffin' type at sux = 0.5, suy = 1, exercising the 1-period bx entry and
+!!  exit ramps fixed for UKFELs/Puffin#147.
 !!
 !!  Goldens: see the regeneration note in testMPIIntegrationPolarisation.pf.
 !!

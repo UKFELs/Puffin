@@ -12,8 +12,7 @@
 !!  of ramp out - and a seed, so the beam and field both move: zbar = 0.75,
 !!  0.75 gain lengths, the power moving by 1-2%, far from saturation.
 !!
-!!  The bx entry ramp here is the one UKFELs/Puffin#147 is about; fixing it
-!!  will move this golden, deliberately.
+!!  Exercises the 1-period bx entry and exit ramps fixed for UKFELs/Puffin#147.
 !!
 !!  Goldens: see the regeneration note in testMPIIntegrationPolarisation.pf.
 !!

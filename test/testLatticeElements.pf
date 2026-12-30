@@ -13,6 +13,7 @@ module testLatticeElements
   use GlobalTypes, only: tSimulationContext, tFELFrame, tUndulator
   use AdapterGlobals, only: PopulateUndulatorFromGlobals
   use bfields, only: getBFields
+  use equations, only: adjUndPlace
   use averaging, only: tAvgFocusing, getAvgFocusCoef
 
   implicit none
@@ -445,5 +446,304 @@ contains
     @AssertTrue(abs(gotPlaneBz - uArg * cos(szt)) > 1.0e-2_wp)
 
   end subroutine testSingleUndulatorTypeReachesFieldsAndFocus
+
+
+  ! ---------------------------------------------------------------------------
+  ! bx and bz x-component entry/exit ramps for 'helical' and 'puffin'
+  ! undulators must each span 1 full undulator period (pi*rho -> 5*pi*rho on
+  ! entry, 3*pi*rho -> 7*pi*rho on exit), be continuous across every boundary
+  ! (including sign of bz's x-component on exit), and satisfy even (bx) and
+  ! odd (bz_x) reflection symmetry across the 2-period end sections
+  ! (UKFELs/Puffin#147).
+  ! ---------------------------------------------------------------------------
+  @test
+  subroutine testBxBzOnePeriodEndRamps()
+    integer(kind=ip), parameter :: nTypes = 2_ip, nPts = 9_ip, nBnd = 6_ip
+    type(tSavedLatticeGlobals) :: saved
+    type(tFELFrame) :: frame
+    type(tUndulator) :: und
+    character(len=32_ip) :: types(nTypes)
+    real(kind=wp) :: setFx(nTypes), setFy(nTypes), effFx(nTypes), effFy(nTypes)
+    real(kind=wp) :: sx(1), sy(1), syZero(1), bx(1), by(1), bz(1)
+    real(kind=wp) :: bxMir(1), byMir(1), bzMir(1), bzOnlyX(1)
+    real(kind=wp) :: bxA(1), byA(1), bzA(1), bxB(1), byB(1), bzB(1)
+    real(kind=wp) :: gotStartBx(nTypes, nPts), expStartBx(nTypes, nPts)
+    real(kind=wp) :: gotStartBz(nTypes, nPts), expStartBz(nTypes, nPts)
+    real(kind=wp) :: gotEndBx(nTypes, nPts),   expEndBx(nTypes, nPts)
+    real(kind=wp) :: gotEndBz(nTypes, nPts),   expEndBz(nTypes, nPts)
+    real(kind=wp) :: symBxMir(nTypes, nPts),   symBzX(nTypes, nPts), symBzMir(nTypes, nPts)
+    real(kind=wp) :: contBxA(nTypes, nBnd),    contBxB(nTypes, nBnd)
+    real(kind=wp) :: contBzA(nTypes, nBnd),    contBzB(nTypes, nBnd)
+    real(kind=wp) :: sZ, szt, u, env, coef, bzY, eps
+    integer(kind=ip) :: it, ik
+    real(kind=wp), parameter :: zFracs(nPts) = [0.5_wp, 1.0_wp, 2.5_wp, 3.0_wp, &
+                                                4.5_wp, 5.0_wp, 6.0_wp, 7.0_wp, 7.5_wp]
+
+    call saveLatticeGlobals(saved)
+    qOneD_G = .false.
+    qFocussing_G = .false.
+
+    frame%rho = 0.02_wp
+    frame%eta = 0.01_wp
+    frame%kappa = 1.0_wp
+    coef = sqrt(frame%eta) / (2.0_wp * frame%rho)
+
+    sx = [0.4_wp]
+    sy = [0.6_wp]
+    syZero = [0.0_wp]
+    eps = 1.0e-7_wp * pi * frame%rho
+
+    ! Non-unit setFx/setFy for 'helical' ensures the helical branch (which
+    ! ignores fx/fy and uses unit amplitude) is distinguished from 'puffin'.
+    types(1) = 'helical'; setFx(1) = 0.3_wp; setFy(1) = 0.4_wp
+    effFx(1) = 1.0_wp;    effFy(1) = 1.0_wp
+    types(2) = '';        setFx(2) = 0.6_wp; setFy(2) = 0.8_wp
+    effFx(2) = 0.6_wp;    effFy(2) = 0.8_wp
+
+    do it = 1, nTypes
+      und%undulator_type    = types(it)
+      und%fx                = setFx(it)
+      und%fy                = setFy(it)
+      und%z_start_undulator = 8.0_wp * pi * frame%rho
+      und%z_end_undulator   = 12.0_wp * pi * frame%rho
+
+      ! Entry: 0..pi*rho zero, pi*rho..5*pi*rho linear, 5*pi*rho..8*pi*rho full
+      und%undulator_position = iUndStart_G
+      do ik = 1, nPts
+        sZ = zFracs(ik) * pi * frame%rho
+        u = sZ / (2.0_wp * frame%rho)
+        if (sZ < pi * frame%rho) then
+          env = 0.0_wp
+        else if (sZ > 5.0_wp * pi * frame%rho) then
+          env = 1.0_wp
+        else
+          env = (sZ - pi * frame%rho) / (4.0_wp * pi * frame%rho)
+        end if
+
+        call getBFields(sx, sy, sZ, bx, by, bz, und, frame)
+        gotStartBx(it, ik) = bx(1)
+        gotStartBz(it, ik) = bz(1)
+        expStartBx(it, ik) = effFx(it) * env * cos(u)
+        bzY = (u / (4.0_wp * pi)) * coef * effFy(it) * sy(1) * cos(u)
+        expStartBz(it, ik) = -coef * env * effFx(it) * sx(1) * sin(u) + bzY
+      end do
+
+      ! Exit: 0..3*pi*rho full, 3*pi*rho..7*pi*rho linear, 7*pi*rho..8*pi*rho zero
+      und%undulator_position = iUndEnd_G
+      do ik = 1, nPts
+        szt = zFracs(ik) * pi * frame%rho
+        sZ = und%z_end_undulator + szt
+        u = szt / (2.0_wp * frame%rho)
+        if (szt < 3.0_wp * pi * frame%rho) then
+          env = 1.0_wp
+        else if (szt > 7.0_wp * pi * frame%rho) then
+          env = 0.0_wp
+        else
+          env = (7.0_wp * pi * frame%rho - szt) / (4.0_wp * pi * frame%rho)
+        end if
+
+        call getBFields(sx, sy, sZ, bx, by, bz, und, frame)
+        gotEndBx(it, ik) = bx(1)
+        gotEndBz(it, ik) = bz(1)
+        expEndBx(it, ik) = effFx(it) * env * cos(u)
+        bzY = (1.0_wp - szt / (8.0_wp * pi * frame%rho)) * &
+              coef * effFy(it) * sy(1) * cos(u)
+        expEndBz(it, ik) = -coef * env * effFx(it) * sx(1) * sin(u) + bzY
+
+        ! Reflection symmetry: bx even, bz_x (sy=0) odd across 8*pi*rho
+        call getBFields(sx, syZero, sZ, bx, by, bzOnlyX, und, frame)
+        symBzX(it, ik) = bzOnlyX(1)
+        und%undulator_position = iUndStart_G
+        call getBFields(sx, syZero, 8.0_wp * pi * frame%rho - szt, &
+                        bxMir, byMir, bzMir, und, frame)
+        und%undulator_position = iUndEnd_G
+        symBxMir(it, ik) = bxMir(1)
+        symBzMir(it, ik) = bzMir(1)
+      end do
+
+      ! Boundary continuity (sy=0 isolates bx and bz_x):
+      ! 1) entry ramp start (pi*rho), 2) entry ramp end (5*pi*rho, sin=+1),
+      ! 3) entry->main (8*pi*rho), 4) main->exit (z_end_undulator),
+      ! 5) exit ramp start (3*pi*rho, sin=-1), 6) exit ramp end (7*pi*rho).
+      und%undulator_position = iUndStart_G
+      call getBFields(sx, syZero, pi * frame%rho - eps, bxA, byA, bzA, und, frame)
+      call getBFields(sx, syZero, pi * frame%rho + eps, bxB, byB, bzB, und, frame)
+      contBxA(it, 1) = bxA(1); contBxB(it, 1) = bxB(1)
+      contBzA(it, 1) = bzA(1); contBzB(it, 1) = bzB(1)
+
+      call getBFields(sx, syZero, 5.0_wp * pi * frame%rho - eps, bxA, byA, bzA, und, frame)
+      call getBFields(sx, syZero, 5.0_wp * pi * frame%rho + eps, bxB, byB, bzB, und, frame)
+      contBxA(it, 2) = bxA(1); contBxB(it, 2) = bxB(1)
+      contBzA(it, 2) = bzA(1); contBzB(it, 2) = bzB(1)
+
+      call getBFields(sx, syZero, und%z_start_undulator, bxA, byA, bzA, und, frame)
+      und%undulator_position = iUndMain_G
+      call getBFields(sx, syZero, und%z_start_undulator, bxB, byB, bzB, und, frame)
+      contBxA(it, 3) = bxA(1); contBxB(it, 3) = bxB(1)
+      contBzA(it, 3) = bzA(1); contBzB(it, 3) = bzB(1)
+
+      call getBFields(sx, syZero, und%z_end_undulator, bxA, byA, bzA, und, frame)
+      und%undulator_position = iUndEnd_G
+      call getBFields(sx, syZero, und%z_end_undulator, bxB, byB, bzB, und, frame)
+      contBxA(it, 4) = bxA(1); contBxB(it, 4) = bxB(1)
+      contBzA(it, 4) = bzA(1); contBzB(it, 4) = bzB(1)
+
+      call getBFields(sx, syZero, und%z_end_undulator + 3.0_wp * pi * frame%rho - eps, &
+                      bxA, byA, bzA, und, frame)
+      call getBFields(sx, syZero, und%z_end_undulator + 3.0_wp * pi * frame%rho + eps, &
+                      bxB, byB, bzB, und, frame)
+      contBxA(it, 5) = bxA(1); contBxB(it, 5) = bxB(1)
+      contBzA(it, 5) = bzA(1); contBzB(it, 5) = bzB(1)
+
+      call getBFields(sx, syZero, und%z_end_undulator + 7.0_wp * pi * frame%rho - eps, &
+                      bxA, byA, bzA, und, frame)
+      call getBFields(sx, syZero, und%z_end_undulator + 7.0_wp * pi * frame%rho + eps, &
+                      bxB, byB, bzB, und, frame)
+      contBxA(it, 6) = bxA(1); contBxB(it, 6) = bxB(1)
+      contBzA(it, 6) = bzA(1); contBzB(it, 6) = bzB(1)
+    end do
+
+    call restoreLatticeGlobals(saved)
+
+    do it = 1, nTypes
+      do ik = 1, nPts
+        @AssertEqual(expStartBx(it, ik), gotStartBx(it, ik), 1.0e-14_wp)
+        @AssertEqual(expStartBz(it, ik), gotStartBz(it, ik), 1.0e-14_wp)
+        @AssertEqual(expEndBx(it, ik),   gotEndBx(it, ik),   1.0e-14_wp)
+        @AssertEqual(expEndBz(it, ik),   gotEndBz(it, ik),   1.0e-14_wp)
+        @AssertEqual(symBxMir(it, ik),   gotEndBx(it, ik),   1.0e-14_wp)
+        @AssertEqual(-symBzMir(it, ik),  symBzX(it, ik),     1.0e-14_wp)
+      end do
+      do ik = 1, nBnd
+        @AssertEqual(contBxA(it, ik), contBxB(it, ik), 1.0e-6_wp)
+        @AssertEqual(contBzA(it, ik), contBzB(it, ik), 1.0e-6_wp)
+      end do
+    end do
+
+  end subroutine testBxBzOnePeriodEndRamps
+
+
+  ! ---------------------------------------------------------------------------
+  ! Integrating a single electron through entry -> 1 main period -> exit via
+  ! adjUndPlace + getBFields (dp/dt = bx, dy/dt = p, t = sZ/(2*rho)) must give:
+  !   - full-amplitude main-section quiver (y = -fx at whole periods,
+  !     p = +fx at quarter periods),
+  !   - zero slow momentum and zero mean y displacement in the main section
+  !     (centred orbit -> no DC self-field), and
+  !   - zero residual momentum and zero net y displacement after the exit ramp
+  ! (UKFELs/Puffin#147).
+  ! ---------------------------------------------------------------------------
+  @test
+  subroutine testBxRampCentredOrbitAndZeroExitOffset()
+    integer(kind=ip), parameter :: nTypes = 2_ip, spp = 200_ip
+    type(tSavedLatticeGlobals) :: saved
+    type(tFELFrame) :: frame
+    type(tUndulator) :: und
+    character(len=32_ip) :: types(nTypes)
+    real(kind=wp) :: setFx(nTypes), effFx(nTypes)
+    real(kind=wp) :: sx(1), sy(1), bx(1), by(1), bz(1)
+    real(kind=wp) :: dz, dt, sZ, p, y, yMeanMain
+    real(kind=wp) :: pMainStart, yMainStart, pMainQuarter
+    real(kind=wp) :: resPMain(nTypes), resYMain(nTypes), resPQuarter(nTypes)
+    real(kind=wp) :: resYMean(nTypes), resPExit(nTypes), resYExit(nTypes)
+    real(kind=wp) :: k1p, k2p, k3p, k4p, k1y, k2y, k3y, k4y
+    integer(kind=ip) :: it, kStep, nMain
+
+    call saveLatticeGlobals(saved)
+    qOneD_G = .true.
+    qFocussing_G = .false.
+
+    frame%rho = 0.01_wp
+    frame%eta = 0.01_wp
+    frame%kappa = 1.0_wp
+
+    sx = [0.0_wp]
+    sy = [0.0_wp]
+
+    types(1) = 'helical'; setFx(1) = 0.3_wp; effFx(1) = 1.0_wp
+    types(2) = '';        setFx(2) = 0.7_wp; effFx(2) = 0.7_wp
+
+    dz = 4.0_wp * pi * frame%rho / real(spp, kind=wp)
+    dt = dz / (2.0_wp * frame%rho)
+
+    do it = 1, nTypes
+      und%undulator_type      = types(it)
+      und%fx                  = setFx(it)
+      und%fy                  = 0.0_wp
+      und%model_undulator_ends = .true.
+      und%z_start_undulator   = 8.0_wp * pi * frame%rho
+      und%z_end_undulator     = 12.0_wp * pi * frame%rho
+
+      p = 0.0_wp
+      y = 0.0_wp
+      yMeanMain = 0.0_wp
+      pMainStart = huge(1.0_wp)
+      yMainStart = huge(1.0_wp)
+      pMainQuarter = huge(1.0_wp)
+      nMain = 0_ip
+
+      ! Total 5 periods: 2 entry + 1 main + 2 exit
+      do kStep = 0_ip, 5_ip * spp - 1_ip
+        sZ = real(kStep, kind=wp) * dz
+
+        if (kStep == 2_ip * spp) then
+          pMainStart = p
+          yMainStart = y
+        end if
+        if (kStep == 2_ip * spp + spp / 4_ip) pMainQuarter = p
+        if (kStep >= 2_ip * spp .and. kStep < 3_ip * spp) then
+          yMeanMain = yMeanMain + y
+          nMain = nMain + 1_ip
+        end if
+
+        call evalBxAtZ(sZ, k1p)
+        k1y = p
+        call evalBxAtZ(sZ + 0.5_wp * dz, k2p)
+        k2y = p + 0.5_wp * dt * k1p
+        call evalBxAtZ(sZ + 0.5_wp * dz, k3p)
+        k3y = p + 0.5_wp * dt * k2p
+        call evalBxAtZ(sZ + dz, k4p)
+        k4y = p + dt * k3p
+
+        p = p + (dt / 6.0_wp) * (k1p + 2.0_wp * k2p + 2.0_wp * k3p + k4p)
+        y = y + (dt / 6.0_wp) * (k1y + 2.0_wp * k2y + 2.0_wp * k3y + k4y)
+      end do
+
+      resPMain(it)    = pMainStart
+      resYMain(it)    = yMainStart
+      resPQuarter(it) = pMainQuarter
+      resYMean(it)    = yMeanMain / real(nMain, kind=wp)
+      resPExit(it)    = p
+      resYExit(it)    = y
+    end do
+
+    call restoreLatticeGlobals(saved)
+
+    do it = 1, nTypes
+      ! Non-vacuous check: full quiver amplitude in the main section
+      @AssertEqual(-effFx(it), resYMain(it),    1.0e-5_wp)
+      @AssertEqual(effFx(it),  resPQuarter(it), 1.0e-5_wp)
+
+      ! Centred orbit in main section (old 1.5-period entry gave yMeanMain ~ -0.4244*fx)
+      @AssertEqual(0.0_wp, resPMain(it), 1.0e-7_wp)
+      @AssertEqual(0.0_wp, resYMean(it), 1.0e-6_wp)
+
+      ! On-axis exit after exit ramp (starting from a centred orbit, the old
+      ! 1.5-period exit ramp left y ~ +0.4244*fx at exit)
+      @AssertEqual(0.0_wp, resPExit(it), 1.0e-7_wp)
+      @AssertEqual(0.0_wp, resYExit(it), 1.0e-6_wp)
+    end do
+
+  contains
+
+    subroutine evalBxAtZ(zPos, bxOut)
+      real(kind=wp), intent(in) :: zPos
+      real(kind=wp), intent(out) :: bxOut
+      call adjUndPlace(zPos, und)
+      call getBFields(sx, sy, zPos, bx, by, bz, und, frame)
+      bxOut = bx(1)
+    end subroutine evalBxAtZ
+
+  end subroutine testBxRampCentredOrbitAndZeroExitOffset
 
 end module testLatticeElements

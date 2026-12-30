@@ -18,8 +18,8 @@
 !!
 !! Every deck uses f1main's cold, noise-free beam, so nothing draws from the
 !! compiler's RNG, and runs 6 periods (0.75 gain lengths) from a seed.
-!! The unaveraged 'helical' and elliptical goldens include the bx entry ramp
-!! that UKFELs/Puffin#147 is about; fixing that moves them, deliberately.
+!! The unaveraged 'helical' and elliptical goldens exercise the 1-period bx
+!! entry and exit ramps fixed for UKFELs/Puffin#147.
 !!
 !! The goldens were generated at 2 ranks on macOS/arm64 with Homebrew gfortran
 !! 16; two runs came back bit-identical. To regenerate them, from build/test/:

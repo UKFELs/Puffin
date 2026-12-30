@@ -74,10 +74,10 @@ subroutine getBXfield(sx, sy, sz, bxj, und, frame)
 
 !    Local vars:-
 
-  real(kind=wp) :: szt
+  real(kind=wp) :: szt, sEnv
 
   szt = sZ
-  szt = szt / 2_wp / frame%rho
+  szt = szt / 2.0_wp / frame%rho
 
 
 !  ####################################################
@@ -162,38 +162,33 @@ subroutine getBXfield(sx, sy, sz, bxj, und, frame)
 
     if (und%undulator_position == iUndStart_G) then
 
-!$OMP WORKSHARE
-      bxj = (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) * cos(szt)
-!$OMP END WORKSHARE
-
       if (sZ < pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = 0.0_wp
-!$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = cos(szt)
-!$OMP END WORKSHARE
+        sEnv = 0.0_wp
+      else if (sZ > 5.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else
+        sEnv = (sZ - pi * frame%rho) / (4.0_wp * pi * frame%rho)
       end if
+
+!$OMP WORKSHARE
+      bxj = sEnv * cos(szt)
+!$OMP END WORKSHARE
 
     else if (und%undulator_position == iUndEnd_G) then
 
       szt = sZ - und%z_end_undulator
 
-!$OMP WORKSHARE
-      bxj =  - (szt - 7.0_wp * pi * frame%rho) / (6_wp * pi * frame%rho) * &
-               cos(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-
-      if (sZt < pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = cos(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-      else if (sZt > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = 0.0_wp
-!$OMP END WORKSHARE
+      if (szt < 3.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else if (szt > 7.0_wp * pi * frame%rho) then
+        sEnv = 0.0_wp
+      else
+        sEnv = (7.0_wp * pi * frame%rho - szt) / (4.0_wp * pi * frame%rho)
       end if
+
+!$OMP WORKSHARE
+      bxj = sEnv * cos(szt / (2.0_wp * frame%rho))
+!$OMP END WORKSHARE
 
     else if (und%undulator_position == iUndMain_G) then
 
@@ -216,38 +211,33 @@ subroutine getBXfield(sx, sy, sz, bxj, und, frame)
 
     if (und%undulator_position == iUndStart_G) then
 
-!$OMP WORKSHARE
-      bxj = und%fx * (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) * cos(szt)
-!$OMP END WORKSHARE
-
       if (sZ < pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = 0.0_wp
-!$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = und%fx * cos(szt)
-!$OMP END WORKSHARE
+        sEnv = 0.0_wp
+      else if (sZ > 5.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else
+        sEnv = (sZ - pi * frame%rho) / (4.0_wp * pi * frame%rho)
       end if
+
+!$OMP WORKSHARE
+      bxj = und%fx * sEnv * cos(szt)
+!$OMP END WORKSHARE
 
     else if (und%undulator_position == iUndEnd_G) then
 
       szt = sZ - und%z_end_undulator
 
-!$OMP WORKSHARE
-      bxj =  -und%fx * (szt - 7.0_wp * pi * frame%rho) / (6_wp * pi * frame%rho) * &
-               cos(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-
-      if (sZt < pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = und%fx * cos(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-      else if (sZt > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bxj = 0.0_wp
-!$OMP END WORKSHARE
+      if (szt < 3.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else if (szt > 7.0_wp * pi * frame%rho) then
+        sEnv = 0.0_wp
+      else
+        sEnv = (7.0_wp * pi * frame%rho - szt) / (4.0_wp * pi * frame%rho)
       end if
+
+!$OMP WORKSHARE
+      bxj = und%fx * sEnv * cos(szt / (2.0_wp * frame%rho))
+!$OMP END WORKSHARE
 
 
     else if (und%undulator_position == iUndMain_G) then
@@ -472,7 +462,7 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 
 !    Local vars:-
 
-  real(kind=wp) :: szt
+  real(kind=wp) :: szt, sEnv
 
 
 
@@ -581,57 +571,35 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 
     if (und%undulator_position == iUndStart_G) then
 
-! ...from x-comp:
-
-!$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) &
-            * sx * sin(szt)
-!$OMP END WORKSHARE
-
       if (sZ < pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = 0.0_wp
-!$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = - sqrt(frame%eta) / 2 / frame%rho * sx * sin(szt)
-!$OMP END WORKSHARE
+        sEnv = 0.0_wp
+      else if (sZ > 5.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else
+        sEnv = (sZ - pi * frame%rho) / (4.0_wp * pi * frame%rho)
       end if
 
-
-! ...and from y-comp:
-
 !$OMP WORKSHARE
-      bzj = bzj + szt / 4_wp / pi * sqrt(frame%eta) / 2 / frame%rho * sy * cos(szt)
+      bzj = sqrt(frame%eta) / (2.0_wp * frame%rho) * &
+            (-sEnv * sx * sin(szt) + (szt / (4.0_wp * pi)) * sy * cos(szt))
 !$OMP END WORKSHARE
 
     else if (und%undulator_position == iUndEnd_G) then
 
       szt = sZ - und%z_end_undulator
 
-! ...from x-comp:
-
-!$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (szt - 7.0_wp * pi * frame%rho) / &
-              (6_wp * pi * frame%rho) * sx * sin(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-
-      if (szt < pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = - sqrt(frame%eta) / 2 / frame%rho * sx * sin(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-      else if (szt > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = 0.0_wp
-!$OMP END WORKSHARE
+      if (szt < 3.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else if (szt > 7.0_wp * pi * frame%rho) then
+        sEnv = 0.0_wp
+      else
+        sEnv = (7.0_wp * pi * frame%rho - szt) / (4.0_wp * pi * frame%rho)
       end if
 
-
-! ...and from y-comp:
-
 !$OMP WORKSHARE
-      bzj = bzj + (-szt / 8_wp / pi / frame%rho + 1_wp) * &
-            sqrt(frame%eta) / 2 / frame%rho * sy * cos(szt / 2_wp / frame%rho)
+      bzj = sqrt(frame%eta) / (2.0_wp * frame%rho) * &
+            (-sEnv * sx * sin(szt / (2.0_wp * frame%rho)) + &
+             (1.0_wp - szt / (8.0_wp * pi * frame%rho)) * sy * cos(szt / (2.0_wp * frame%rho)))
 !$OMP END WORKSHARE
 
     else if (und%undulator_position == iUndMain_G) then
@@ -657,57 +625,37 @@ subroutine getBZfield(sx, sy, sz, bzj, und, frame)
 
     if (und%undulator_position == iUndStart_G) then
 
-! ...from x-comp:
-
-!$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (sZ - pi * frame%rho) / (6_wp * pi*frame%rho) &
-            * und%fx * sx * sin(szt)
-!$OMP END WORKSHARE
-
       if (sZ < pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = 0.0_wp
-!$OMP END WORKSHARE
-      else if (sZ > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = - sqrt(frame%eta) / 2 / frame%rho * und%fx * sx * sin(szt)
-!$OMP END WORKSHARE
+        sEnv = 0.0_wp
+      else if (sZ > 5.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else
+        sEnv = (sZ - pi * frame%rho) / (4.0_wp * pi * frame%rho)
       end if
 
-
-! ...and from y-comp:
-
 !$OMP WORKSHARE
-      bzj = bzj + szt / 4_wp / pi * sqrt(frame%eta) / 2 / frame%rho * und%fy * sy * cos(szt)
+      bzj = sqrt(frame%eta) / (2.0_wp * frame%rho) * &
+            (-sEnv * und%fx * sx * sin(szt) + &
+             (szt / (4.0_wp * pi)) * und%fy * sy * cos(szt))
 !$OMP END WORKSHARE
 
     else if (und%undulator_position == iUndEnd_G) then
 
       szt = sZ - und%z_end_undulator
 
-! ...from x-comp:
-
-!$OMP WORKSHARE
-      bzj = - sqrt(frame%eta) / 2 / frame%rho * (szt - 7.0_wp * pi * frame%rho) / &
-              (6_wp * pi * frame%rho) * und%fx * sx * sin(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-
-      if (szt < pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = - sqrt(frame%eta) / 2 / frame%rho * und%fx * sx * sin(szt / 2_wp / frame%rho)
-!$OMP END WORKSHARE
-      else if (szt > 7_wp * pi * frame%rho) then
-!$OMP WORKSHARE
-        bzj = 0.0_wp
-!$OMP END WORKSHARE
+      if (szt < 3.0_wp * pi * frame%rho) then
+        sEnv = 1.0_wp
+      else if (szt > 7.0_wp * pi * frame%rho) then
+        sEnv = 0.0_wp
+      else
+        sEnv = (7.0_wp * pi * frame%rho - szt) / (4.0_wp * pi * frame%rho)
       end if
 
-
-! ...and from y-comp:
-
 !$OMP WORKSHARE
-      bzj = bzj + (-szt / 8_wp / pi / frame%rho + 1_wp) * &
-            sqrt(frame%eta) / 2 / frame%rho * und%fy * sy * cos(szt / 2_wp / frame%rho)
+      bzj = sqrt(frame%eta) / (2.0_wp * frame%rho) * &
+            (-sEnv * und%fx * sx * sin(szt / (2.0_wp * frame%rho)) + &
+             (1.0_wp - szt / (8.0_wp * pi * frame%rho)) * und%fy * sy * &
+             cos(szt / (2.0_wp * frame%rho)))
 !$OMP END WORKSHARE
 
     else if (und%undulator_position == iUndMain_G) then

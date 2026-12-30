@@ -230,10 +230,11 @@ contains
 
 !> Period-averaged envelope of the undulator field, 0 to 1.  In the main
 !> section it is 1; over the end ramps it follows the linear ramp of the by
-!> field in bfields.f90, which rises over 2 periods (8 pi rho).  The helical
-!> bx ramp has a slightly different shape - averaged mode uses the by ramp
-!> for both components, which is only a difference in how the coupling is
-!> switched on over those two periods.
+!> field in bfields.f90, which rises over 2 periods (8 pi rho).  The unaveraged
+!> helical/elliptical bx ramp instead rises over 1 period (pi rho to 5 pi rho,
+!> mirroring 3 pi rho to 7 pi rho at exit) with 0.75 periods of full field per
+!> end; averaged mode uses the 2-period by ramp for both components, so the
+!> unaveraged bx end carries slightly more integrated field strength per end.
 
   real(kind=wp) function getAvgEnvelope(sZ, und, frame)
 
