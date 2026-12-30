@@ -14,13 +14,17 @@ distinguishes P2 from P3.
 The unaveraged path is checked to read its two components verbatim, since
 this script's fix has to leave unaveraged output alone.
 
-A last section takes physical fields (circular, diagonal linear, and
+A further section takes physical fields (circular, diagonal linear, and
 elliptical at non-quarter-cycle phases), expresses each in both dump layouts,
 and checks that the two branches agree pointwise on Stokes parameters and
 handedness. The magnitude checks above cannot see handedness: |P3| = 1 says
-circular, not which way round. Note that both could still be consistently
-backwards - nothing here pins the sign against the undulator field that
-produces it. See #143.
+circular, not which way round.
+
+Agreeing, both could still be consistently backwards, so the last section
+starts from the magnetic field of a helical undulator and follows it, by way
+of the Lorentz force, to the sign of P3 (#143). test/testHandedness.pf does
+the same with the solver's own equations, and so shows that its dumps hold
+the field assumed here.
 
 Run it directly; it needs only numpy. See README.md.
 """
@@ -220,5 +224,56 @@ ck.check('unaveraged elliptical: s2/s0 matches averaged pointwise',
          s2eu[interior], s2ea[interior], tol=1e-6)
 ck.check('unaveraged elliptical: s3/s0 matches averaged pointwise',
          s3eu[interior], s3ea[interior], tol=1e-6)
+
+print('handedness, from the undulator field')
+
+
+def helicalLight(bxSign):
+    """(A_x, A_y) radiated on axis by an electron in a helical undulator.
+
+    The undulator is bfields.f90's 'helical' type, bx = cos(zbar/2rho) and
+    by = sin(zbar/2rho), with bx reversed if bxSign is -1. An electron going
+    along +z feels -e v x B, which is along (by, -bx), and p is the integral
+    of that less its mean. The light at z2 is laid down by the electron as it
+    passes, a wavelength per period, along p: at resonance A(z2) goes as p at
+    zbar = z2.
+    """
+    fx, fy = numpy.sin(carrier), -bxSign * numpy.cos(carrier)
+    dc = carrier[1] - carrier[0]
+    out = []
+    for f in (fx, fy):
+        p = numpy.concatenate(
+            ([0.], numpy.cumsum(0.5 * dc * (f[1:] + f[:-1]))))
+        out.append(p - numpy.mean(p[:-1]))       # over whole periods
+    return out
+
+
+def envelopeOf(a):
+    """The (peak) envelope of a, a = Re[env exp(-i carrier)]."""
+    env = 2. * numpy.mean((a * numpy.exp(1j * carrier))[:-1])
+    return numpy.full(NZH, env)
+
+
+# The 'helical' undulator turns its light from x towards y as z2, and so time
+# at a fixed point, increases: positive helicity, right-handed to the IEEE and
+# left-handed in optics. The scripts take the phase of the stored -A_y, which
+# makes that P3 = -1.
+for bxSign, want, name in ((1., -1., 'helical'), (-1., 1., 'opposite helix')):
+    lightX, lightY = helicalLight(bxSign)
+    sense = lightX[:-1] * lightY[1:] - lightY[:-1] * lightX[1:]
+    ck.check(name + ': light turns with the undulator field',
+             numpy.sign(sense), bxSign, tol=0)
+
+    envX, envY = envelopeOf(lightX), envelopeOf(lightY)
+    ck.check(name + ': B_y / B_x', envY / envX, 1j * bxSign)
+    _, _, _, _, s3h = stokes(fakeDump.envelopeDump(envX, envY, z2=z2))
+    ck.check(name + ', averaged: signed s3/s0', s3h, want)
+
+    light = fakeDump.resolvedDump(lightX, -lightY, z2=z2)
+    magxh, phasexh = pp.getMagPhase(light, RHO, 0, 0, 0)
+    magyh, phaseyh = pp.getMagPhase(light, RHO, 0, 0, 1)
+    s3h = (2 * magxh * magyh * numpy.sin(phasexh - phaseyh)
+           / numpy.maximum(magxh**2 + magyh**2, 1e-99))
+    ck.check(name + ', unaveraged: signed s3/s0', s3h[interior], want)
 
 sys.exit(ck.report())

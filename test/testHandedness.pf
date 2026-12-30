@@ -1,0 +1,373 @@
+!> Pins the handedness of circularly polarised light to the undulator that
+!! makes it - UKFELs/Puffin#143.
+!!
+!! The relation B_y = +i B_x of a helical undulator, and the (A_x, -A_y) layout
+!! of the unaveraged field, each fix a sign that nothing in a run's power or
+!! gain depends on.  A test that reads the sign off the averaged couplings can
+!! only say that they have not changed, so here it comes from the magnetic
+!! field instead.  A single electron enters the undulator at rest transversely,
+!! through the entry ramps, and is tracked with the solver's own getrhs, so
+!! that the magnetic field of bfields.f90 is all that decides which way it
+!! turns.  It slips back through the field mesh as it goes, by a wavelength per
+!! period, and what it leaves there is its radiation.  Three senses of rotation
+!! are then compared, each from x towards y in lab coordinates:
+!!
+!!   the magnetic field, with zbar, from getBFields;
+!!   the electron's transverse velocity, with zbar, from dx/dz and dy/dz;
+!!   the radiated field, with z2, from the field source.
+!!
+!! They must agree.  A transverse force turns the way the field exerting it
+!! does, and the velocity it drives follows; and the electron at zbar lays down
+!! A_perp along its velocity at its own z2, which increases with zbar.
+!!
+!! z2 is c t - z, up to scale, so at a fixed point it increases with time.  The
+!! light of the 'helical' undulator, bx = cos, by = sin, therefore turns from
+!! x towards y in time while travelling along +z: positive helicity, which is
+!! right-handed in the IEEE convention and left-handed in the optics one.
+!!
+!! The Stokes parameters of the plotting scripts take the phase of -A_y, as
+!! stored, for that of A_y, and so report this state as P3 = -1.  That last
+!! link is in utilities/pyPlotting/tests/testPolarization.py.
+!!
+!! No MPI.
+
+module testHandedness
+
+  use pFUnit
+  use puffin_kinds
+  use puffin_constants, only: pi
+  use GlobalTypes, only: tSimulationContext
+
+  implicit none
+
+  integer(kind=ip), parameter :: nPerWave = 24_ip     ! nodes per wavelength
+  integer(kind=ip), parameter :: nWaves = 16_ip       ! wavelengths of mesh
+  integer(kind=ip), parameter :: nMain = 8_ip         ! wavelengths analysed
+
+contains
+
+  !> The cross product of the pair (x, y) at two nearby positions, positive when
+  !! it turns from x towards y in between.
+  pure real(kind=wp) function turn(x1, y1, x2, y2)
+    real(kind=wp), intent(in) :: x1, y1, x2, y2
+    turn = x1 * y2 - y1 * x2
+  end function turn
+
+
+  !> Radiate from one electron in the given undulator, and return
+  !!
+  !! turnB  the sense of rotation of the undulator field in its main section,
+  !!        +1 or -1
+  !! turnV  the same of the electron's transverse velocity, +1 or -1 if it
+  !!        turns the one way throughout the main section, and 0 if not
+  !! s3     the signed circular polarisation of the radiated field, from +1,
+  !!        turning from x towards y with increasing z2, to -1
+  !! ratio  B_y / B_x, the two envelopes
+  subroutine radiate(undType, fx, fy, qAveraged, turnB, turnV, s3, ratio)
+
+    use Globals, only: sLengthOfElmX_G, sLengthOfElmY_G, sLengthOfElmZ2_G, NX_G, NY_G, &
+                       NZ2_G, nspinDX, nspinDY, ntrndsi_G, fieldMesh, iTemporal, &
+                       qElectronsEvolve_G, qFieldEvolve_G, qElectronFieldCoupling_G, &
+                       iNumberElectrons_G, procelectrons_G, s_chi_bar_G, dadz_w, &
+                       qFocussing_G, iUndMain_G
+    use ParaField, only: tTransInfo_G
+    use rhs, only: getrhs, releaseRhsWork
+    use bfields, only: getBFields
+
+    character(*), intent(in) :: undType
+    real(kind=wp), intent(in) :: fx, fy
+    logical, intent(in) :: qAveraged
+    real(kind=wp), intent(out) :: turnB, turnV, s3
+    complex(kind=wp), intent(out) :: ratio
+
+    integer(kind=ip), parameter :: nSteps = 48_ip     ! per undulator period
+    integer(kind=ip), parameter :: nPer = 13_ip       ! periods tracked
+    integer(kind=ip), parameter :: nz = nPerWave * nWaves + 1_ip
+    real(kind=wp), parameter :: wRK(4) = [1.0_wp, 2.0_wp, 2.0_wp, 1.0_wp] / 6.0_wp
+    real(kind=wp), parameter :: cRK(4) = [0.0_wp, 0.5_wp, 0.5_wp, 1.0_wp]
+    complex(kind=wp), parameter :: iu = (0.0_wp, 1.0_wp)
+
+    type(tSimulationContext) :: ctx
+    real(kind=wp), allocatable :: sAr(:,:), sAi(:,:), dAr(:,:), dAi(:,:), &
+                                  sumAr(:,:), sumAi(:,:)
+    real(kind=wp), dimension(1) :: zero, sz2, spr, spi, sgam, sdx, sdy, sdz2, sdpr, &
+                                   sdpi, sdgam, k2, kr, ki, sum2, sumr, sumi, &
+                                   bx1, by1, bz1, bx2, by2, bz2
+    complex(kind=wp) :: envX, envY, carr
+    real(kind=wp) :: lamw, h, z, fp, vxOld, vyOld, z2Main, ax, ay
+    integer(kind=ip) :: is, irk, iz, izLo, nTurnPos, nTurnNeg
+    logical :: qOK
+
+    ctx%frame%rho = 0.005_wp
+    ctx%frame%aw = 1.0121809_wp
+    ctx%frame%gamma_ref = 456.40_wp
+    ctx%frame%kappa = ctx%frame%aw / (2.0_wp * ctx%frame%rho * ctx%frame%gamma_ref)
+
+!   eta such that the electron is resonant, p2 = 1, in the main section
+
+    fp = 0.5_wp * (fx**2 + fy**2)
+    ctx%frame%eta = 1.0_wp / sqrt(1.0_wp - (1.0_wp + ctx%frame%aw**2 * fp) &
+                                            / ctx%frame%gamma_ref**2) - 1.0_wp
+
+    lamw = 4.0_wp * pi * ctx%frame%rho
+
+    ctx%und%undulator_type = undType
+    ctx%und%fx = fx
+    ctx%und%fy = fy
+    ctx%und%model_undulator_ends = .true.
+    ctx%und%z_start_undulator = 2.0_wp * lamw
+    ctx%und%z_end_undulator = 100.0_wp * lamw
+    ctx%und%n2col = 1.0_wp
+    ctx%und%n2col_initial = 1.0_wp
+    ctx%und%undulator_gradient = 0.0_wp
+    ctx%und%z_taper_start = 0.0_wp
+    ctx%und%kx_undulator = 0.0_wp
+    ctx%und%ky_undulator = 0.0_wp
+    ctx%und%k_beta_x_sf = 0.0_wp
+    ctx%und%k_beta_y_sf = 0.0_wp
+
+    ctx%flags%period_averaged = qAveraged
+    ctx%flags%focusing = .false.
+    ctx%flags%parallel_arrays_ok = .true.
+    ctx%flags%inner_xy_ok = .true.
+
+    ctx%field%nComp = 1_ip
+    ctx%field%nEnv = 1_ip
+    if (qAveraged) then
+      ctx%field%nComp = 2_ip
+      ctx%field%nEnv = 2_ip
+    end if
+    ctx%field%fz2 = 1_ip
+    ctx%field%bz2 = nz
+
+    nspinDX = 1_ip; nspinDY = 1_ip
+    NX_G = 1_ip; NY_G = 1_ip
+    ntrndsi_G = 1_ip
+    NZ2_G = nz
+    sLengthOfElmX_G = 1.0_wp
+    sLengthOfElmY_G = 1.0_wp
+    sLengthOfElmZ2_G = lamw / real(nPerWave, kind=wp)
+    fieldMesh = iTemporal
+    tTransInfo_G%qOneD = .true.
+    qFocussing_G = .false.
+
+!   The light does not act back on the electron: its orbit is the undulator's
+
+    qElectronsEvolve_G = .true.
+    qFieldEvolve_G = .true.
+    qElectronFieldCoupling_G = .false.
+
+    if (allocated(procelectrons_G)) deallocate(procelectrons_G)
+    if (allocated(s_chi_bar_G)) deallocate(s_chi_bar_G)
+    if (allocated(dadz_w)) deallocate(dadz_w)
+    allocate(procelectrons_G(1), s_chi_bar_G(1), dadz_w(1))
+    iNumberElectrons_G = 1_ip
+    procelectrons_G(1) = 1_ip
+    s_chi_bar_G = 1.0_wp
+
+    allocate(sAr(nz, ctx%field%nEnv), sAi(nz, ctx%field%nEnv))
+    allocate(dAr, dAi, sumAr, sumAi, mold=sAr)
+    sAr = 0.0_wp
+    sAi = 0.0_wp
+
+!   At rest transversely, on axis, a wavelength in from the front of the mesh
+
+    zero = 0.0_wp
+    sz2 = lamw
+    spr = 0.0_wp
+    spi = 0.0_wp
+    sgam = 1.0_wp
+
+    h = lamw / real(nSteps, kind=wp)
+    vxOld = 0.0_wp
+    vyOld = 0.0_wp
+    z2Main = 0.0_wp
+    nTurnPos = 0_ip
+    nTurnNeg = 0_ip
+
+    do is = 0_ip, nPer * nSteps - 1_ip
+
+      z = real(is, kind=wp) * h
+
+      if (is == 2_ip * nSteps) z2Main = sz2(1)
+
+      sumAr = 0.0_wp; sumAi = 0.0_wp
+      sum2 = 0.0_wp; sumr = 0.0_wp; sumi = 0.0_wp
+      k2 = 0.0_wp; kr = 0.0_wp; ki = 0.0_wp
+
+      do irk = 1_ip, 4_ip
+
+        dAr = 0.0_wp
+        dAi = 0.0_wp
+
+        call getrhs(z + cRK(irk) * h, sAr, sAi, zero, zero, sz2 + cRK(irk) * h * k2, &
+                    spr + cRK(irk) * h * kr, spi + cRK(irk) * h * ki, sgam, &
+                    sdx, sdy, sdz2, sdpr, sdpi, sdgam, dAr, dAi, qOK, ctx)
+        @assertTrue(qOK)
+
+!       The lab velocity turns with zbar in the main section
+
+        if ((irk == 1_ip) .and. (is >= 2_ip * nSteps)) then
+          if (is > 2_ip * nSteps) then
+            if (turn(vxOld, vyOld, sdx(1), sdy(1)) > 0.0_wp) then
+              nTurnPos = nTurnPos + 1_ip
+            else
+              nTurnNeg = nTurnNeg + 1_ip
+            end if
+          end if
+          vxOld = sdx(1)
+          vyOld = sdy(1)
+        end if
+
+        k2 = sdz2; kr = sdpr; ki = sdpi
+        sum2 = sum2 + wRK(irk) * k2
+        sumr = sumr + wRK(irk) * kr
+        sumi = sumi + wRK(irk) * ki
+        sumAr = sumAr + wRK(irk) * dAr
+        sumAi = sumAi + wRK(irk) * dAi
+
+      end do
+
+      sz2 = sz2 + h * sum2
+      spr = spr + h * sumr
+      spi = spi + h * sumi
+      sAr = sAr + h * sumAr
+      sAi = sAi + h * sumAi
+
+    end do
+
+    turnV = 0.0_wp
+    if (nTurnNeg == 0_ip) turnV = 1.0_wp
+    if (nTurnPos == 0_ip) turnV = -1.0_wp
+
+!   The undulator field itself, an eighth of a period apart
+
+    ctx%und%undulator_position = iUndMain_G
+    z = 5.3_wp * lamw
+    call getBFields(zero, zero, z, bx1, by1, bz1, ctx%und, ctx%frame)
+    call getBFields(zero, zero, z + 0.125_wp * lamw, bx2, by2, bz2, ctx%und, ctx%frame)
+    turnB = sign(1.0_wp, turn(bx1(1), by1(1), bx2(1), by2(1)))
+
+!   The envelopes of the light laid down in the main section, averaged over
+!   whole wavelengths.  A_c = sqrt(2) Re[B_c exp(-i z2/2rho)] defines them.
+!   The unaveraged field holds (A_x, -A_y), with its carrier, so take that
+!   off; the averaged one holds B_x and B_y as they are.
+
+    izLo = int(z2Main / sLengthOfElmZ2_G, kind=ip) + 2_ip
+    envX = 0.0_wp
+    envY = 0.0_wp
+
+    do iz = izLo, izLo + nMain * nPerWave - 1_ip
+      if (qAveraged) then
+        envX = envX + cmplx(sAr(iz,1), sAi(iz,1), kind=wp)
+        envY = envY + cmplx(sAr(iz,2), sAi(iz,2), kind=wp)
+      else
+        carr = exp(iu * real(iz - 1_ip, kind=wp) * sLengthOfElmZ2_G &
+                      / (2.0_wp * ctx%frame%rho))
+        ax = sAr(iz,1)
+        ay = -sAi(iz,1)
+        envX = envX + sqrt(2.0_wp) * ax * carr
+        envY = envY + sqrt(2.0_wp) * ay * carr
+      end if
+    end do
+
+!   With A_x = cos and A_y = sin of z2/2rho, turning from x towards y, B_y is
+!   i B_x and this is +1
+
+    s3 = 2.0_wp * aimag(conjg(envX) * envY) / (abs(envX)**2 + abs(envY)**2)
+    ratio = envY / envX
+
+    deallocate(sAr, sAi, dAr, dAi, sumAr, sumAi)
+    deallocate(procelectrons_G, s_chi_bar_G, dadz_w)
+    qElectronFieldCoupling_G = .true.
+    call releaseRhsWork()
+
+  end subroutine radiate
+
+
+  !> Magnetic field, electron and light must all turn the same way, in the
+  !! solver mode asked for, and that way must be sense.  The light has the
+  !! circular polarisation s3Exp and the envelope ratio ratioExp.
+  subroutine checkHandedness(undType, fx, fy, qAveraged, sense, s3Exp, ratioExp)
+    character(*), intent(in) :: undType
+    real(kind=wp), intent(in) :: fx, fy, sense, s3Exp
+    logical, intent(in) :: qAveraged
+    complex(kind=wp), intent(in) :: ratioExp
+
+    real(kind=wp), parameter :: tol = 1.0e-2_wp
+    real(kind=wp) :: turnB, turnV, s3
+    complex(kind=wp) :: ratio
+
+    call radiate(undType, fx, fy, qAveraged, turnB, turnV, s3, ratio)
+    if (anyExceptions()) return
+
+    @assertEqual(sense, turnB, 0.0_wp, 'undulator field')
+
+!   pperp holds no quiver in averaged mode, so there is no orbit to look at
+
+    if (.not. qAveraged) then
+      @assertEqual(turnB, turnV, 0.0_wp, 'electron orbit')
+    end if
+
+    @assertEqual(s3Exp, s3, tol, 'light')
+    @assertEqual(real(ratioExp, kind=wp), real(ratio, kind=wp), tol, 'Re B_y/B_x')
+    @assertEqual(aimag(ratioExp), aimag(ratio), tol, 'Im B_y/B_x')
+
+  end subroutine checkHandedness
+
+
+  !> The 'helical' undulator, bx = cos and by = sin: everything turns from x
+  !! towards y, and B_y = +i B_x.
+  @test
+  subroutine testHelicalUnaveraged()
+    call checkHandedness("helical", 1.0_wp, 1.0_wp, .false., 1.0_wp, 1.0_wp, &
+                         (0.0_wp, 1.0_wp))
+  end subroutine testHelicalUnaveraged
+
+
+  @test
+  subroutine testHelicalAveraged()
+    call checkHandedness("helical", 1.0_wp, 1.0_wp, .true., 1.0_wp, 1.0_wp, &
+                         (0.0_wp, 1.0_wp))
+  end subroutine testHelicalAveraged
+
+
+  !> The mirror image, by reversing bx.  This is what shows that the sense
+  !! found follows the magnetic field rather than being fixed by the method.
+  @test
+  subroutine testOppositeHelixUnaveraged()
+    call checkHandedness("", -1.0_wp, 1.0_wp, .false., -1.0_wp, -1.0_wp, &
+                         (0.0_wp, -1.0_wp))
+  end subroutine testOppositeHelixUnaveraged
+
+
+  @test
+  subroutine testOppositeHelixAveraged()
+    call checkHandedness("", -1.0_wp, 1.0_wp, .true., -1.0_wp, -1.0_wp, &
+                         (0.0_wp, -1.0_wp))
+  end subroutine testOppositeHelixAveraged
+
+  !> An elliptical undulator turns the same way, with |s3| < 1.  Averaged mode
+  !! takes a branch of its own here, with a Bessel factor per component, so
+  !! check it against the unaveraged light rather than against a formula.
+  @test
+  subroutine testEllipticalModesAgree()
+    real(kind=wp), parameter :: tol = 1.0e-2_wp
+    real(kind=wp) :: turnB, turnV, s3U, s3A
+    complex(kind=wp) :: ratioU, ratioA
+
+    call radiate("", 0.5_wp, 1.0_wp, .false., turnB, turnV, s3U, ratioU)
+    if (anyExceptions()) return
+    call radiate("", 0.5_wp, 1.0_wp, .true., turnB, turnV, s3A, ratioA)
+    if (anyExceptions()) return
+
+    @assertEqual(1.0_wp, turnB, 0.0_wp, 'undulator field')
+    @assertGreaterThan(s3U, 0.5_wp, 'unaveraged light')
+    @assertLessThan(s3U, 0.99_wp, 'unaveraged light')
+    @assertEqual(s3U, s3A, tol, 'averaged light')
+    @assertEqual(real(ratioU, kind=wp), real(ratioA, kind=wp), tol, 'Re B_y/B_x')
+    @assertEqual(aimag(ratioU), aimag(ratioA), tol, 'Im B_y/B_x')
+
+  end subroutine testEllipticalModesAgree
+
+end module testHandedness

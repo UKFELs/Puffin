@@ -40,7 +40,7 @@ section of `doc/manual.tex`. The accuracy map and its harness are in `benchmark/
 | W3c | Odd-harmonic bands (`avgHarmonics`) | **Done** — merged in #148; 3rd validated to 0.6% in 1D, 5th 17% low and not understood; 3D diffraction e2e in #177 | W3b ✅ | #129 ✅, #148, #177 |
 | W3d | 3D even harmonics & band descriptor | **Part B done** — `tAvgBand` descriptor (#166), first-order 3D even harmonics (#179, #181), B5 decision to stay at first order. **Parts A3 & C open** (real-valued carrier, per-band z2 sampling) | W3c ✅ | #155, #178 |
 | W4 | Compatibility: periodic mesh, lattices, detuning/tapers, restart | **Done** — guards in (#134), detuned/taper per-particle `xi/p2` in #149; one `dev` bug left open (#132) | — | #149, #132 |
-| W5 | Diagnostics, dump metadata and viz tools | **Done** — metadata & viz (#134), per-band power datasets & viz (#176), phase-wrap fix (#182); handedness test open (#143) | — | #176, #143 |
+| W5 | Diagnostics, dump metadata and viz tools | **Done** — metadata & viz (#134), per-band power datasets & viz (#176), phase-wrap fix (#182), handedness pinned to the undulator field (#143) | — | #176 |
 | W6 | Finish the accuracy map | Partly done — 1D planar SASE validated, harmonic back-action measured (negligible), 1D CSE in open PR #163; rho scan (#130), helical SASE (#141), A-term, 5th-harmonic gap, and 3D SASE left | — | #130, #141, PR #163 |
 | W7 | Housekeeping: buffer bug, benchmarks, defaults | Partly done — scaled 3D averaged decks in #162; `calcBuff` / exit-0 (#128), `NBZ2_G`, and mesh defaults (#140) open | — | #128, #140 |
 
@@ -54,7 +54,7 @@ Raised by this work:
 | `shuntBeam` places the beam a tenth of a *field* cell from the mesh start, so the same beam sits at a different z2 origin in the two modes | W6 | benign; documented in `compare_sase.py` |
 | Planar and elliptical Bessel factor evaluated for the carrier: radiation at a red-detuned module's own resonance f was under-coupled (needs JJ(f xi)) | W4, W6 | **fixed** in #149 — `xi_j / p2_j`; planar and elliptical goldens regenerated |
 | With no lattice file `zundtype_arr(1)` is never set, so `initUndulator` makes `zUndType_G` 32 NULs and the main-input type runs as `'puffin'` with fx, fy | — | **fixed** on `dev` in PR #183 (#150) |
-| `plotPolarization` reflected negative phases instead of wrapping | W5 | **fixed** on `dev` in PR #182 (#142); unblocks handedness test #143 |
+| `plotPolarization` reflected negative phases instead of wrapping | W5 | **fixed** on `dev` in PR #182 (#142) |
 | `m_trapz` / `m_trapz2D` in `av_write.f90` use single-precision `real` | W3c / #177 | open as #180 |
 | Omitted longitudinal paraxial field $E_z$ breaks co-tilt invariance for planar/elliptical 3D even harmonics | W3d / #155 | open design decision as #178 |
 
@@ -868,9 +868,8 @@ Open, tracked in GitHub issues:
 
 1. **W7 housekeeping & correctness** — `calcBuff` rounding & non-zero exit on failed
    rearrangement (#128), `NBZ2_G` node-count scaling (with #172), mesh defaulting/validation
-   (#140), handedness test (#143, now unblocked by #182), and double-precision `m_trapz`
-   (#180). Scaled 3D averaged decks landed in #162; a quick averaged case in
-   `run_benchmarks.py` is still open.
+   (#140), and double-precision `m_trapz` (#180). Scaled 3D averaged decks landed in #162;
+   a quick averaged case in `run_benchmarks.py` is still open.
 2. **W6 accuracy map** — helical 1D SASE refined reference (#141), `rho` scan for the ~1%
    planar residual (#130), A-term, 5th-harmonic gap, 3D SASE, and landing PR #163 (1D CSE).
 3. **W3d / #155 follow-ups** — decide on paraxial $E_z$ for 3D even harmonics (#178),
