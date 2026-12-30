@@ -42,7 +42,7 @@ only one of the three that tells P2 from P3. `testPolarization.py` also checks
 the reconstructed ellipse, and that the unaveraged path still reads its two
 components verbatim.
 
-`testPolarization.py` ends by cross-checking the two layouts against each
+`testPolarization.py` also cross-checks the two layouts against each
 other on **handedness**: one physical circular field, expressed as an averaged
 envelope pair and as a resolved `(A_x, -A_y)` pair, has to come back with the
 same sign of P3. The state checks above cannot see this, since they assert

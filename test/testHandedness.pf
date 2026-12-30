@@ -44,7 +44,52 @@ module testHandedness
   integer(kind=ip), parameter :: nWaves = 16_ip       ! wavelengths of mesh
   integer(kind=ip), parameter :: nMain = 8_ip         ! wavelengths analysed
 
+! What setUp changes, for tearDown to put back
+
+  logical :: qOneDOld, qCouplingOld, qFocussingOld
+  integer :: nThreadsOld
+
 contains
+
+  !> One thread for these tests alone: they call getrhs thousands of times for
+  !! a single electron, which at more is all OpenMP barriers.  The other
+  !! suites of this binary keep their threads.
+  @before
+  subroutine setUp()
+    use omp_lib, only: omp_get_max_threads, omp_set_num_threads
+    use Globals, only: qOneD_G, qElectronFieldCoupling_G, qFocussing_G
+
+    nThreadsOld = omp_get_max_threads()
+    call omp_set_num_threads(1)
+
+    qOneDOld = qOneD_G
+    qCouplingOld = qElectronFieldCoupling_G
+    qFocussingOld = qFocussing_G
+
+  end subroutine setUp
+
+
+  !> Runs whether or not the test passed, so a failed assertion, which returns
+  !! at once, leaves nothing behind for the next test.
+  @after
+  subroutine tearDown()
+    use omp_lib, only: omp_set_num_threads
+    use Globals, only: qOneD_G, qElectronFieldCoupling_G, qFocussing_G, &
+                       procelectrons_G, s_chi_bar_G, dadz_w
+    use rhs, only: releaseRhsWork
+
+    if (allocated(procelectrons_G)) deallocate(procelectrons_G)
+    if (allocated(s_chi_bar_G)) deallocate(s_chi_bar_G)
+    if (allocated(dadz_w)) deallocate(dadz_w)
+    call releaseRhsWork()
+
+    qOneD_G = qOneDOld
+    qElectronFieldCoupling_G = qCouplingOld
+    qFocussing_G = qFocussingOld
+    call omp_set_num_threads(nThreadsOld)
+
+  end subroutine tearDown
+
 
   !> The cross product of the pair (x, y) at two nearby positions, positive when
   !! it turns from x towards y in between.
@@ -54,10 +99,19 @@ contains
   end function turn
 
 
+  !> The sign of t as +1 or -1, and 0 for exactly 0, which sign() calls +1.
+  pure real(kind=wp) function sense(t)
+    real(kind=wp), intent(in) :: t
+    sense = 0.0_wp
+    if (t > 0.0_wp) sense = 1.0_wp
+    if (t < 0.0_wp) sense = -1.0_wp
+  end function sense
+
+
   !> Radiate from one electron in the given undulator, and return
   !!
   !! turnB  the sense of rotation of the undulator field in its main section,
-  !!        +1 or -1
+  !!        +1 or -1, or 0 if it does not turn
   !! turnV  the same of the electron's transverse velocity, +1 or -1 if it
   !!        turns the one way throughout the main section, and 0 if not
   !! s3     the signed circular polarisation of the radiated field, from +1,
@@ -69,9 +123,9 @@ contains
                        NZ2_G, nspinDX, nspinDY, ntrndsi_G, fieldMesh, iTemporal, &
                        qElectronsEvolve_G, qFieldEvolve_G, qElectronFieldCoupling_G, &
                        iNumberElectrons_G, procelectrons_G, s_chi_bar_G, dadz_w, &
-                       qFocussing_G, iUndMain_G
+                       qFocussing_G, iUndMain_G, qOneD_G
     use ParaField, only: tTransInfo_G
-    use rhs, only: getrhs, releaseRhsWork
+    use rhs, only: getrhs
     use bfields, only: getBFields
 
     character(*), intent(in) :: undType
@@ -94,8 +148,8 @@ contains
                                    sdpi, sdgam, k2, kr, ki, sum2, sumr, sumi, &
                                    bx1, by1, bz1, bx2, by2, bz2
     complex(kind=wp) :: envX, envY, carr
-    real(kind=wp) :: lamw, h, z, fp, vxOld, vyOld, z2Main, ax, ay
-    integer(kind=ip) :: is, irk, iz, izLo, nTurnPos, nTurnNeg
+    real(kind=wp) :: lamw, h, z, fp, vxOld, vyOld, z2Main, ax, ay, turnNow
+    integer(kind=ip) :: is, irk, iz, izLo
     logical :: qOK
 
     ctx%frame%rho = 0.005_wp
@@ -149,6 +203,7 @@ contains
     sLengthOfElmZ2_G = lamw / real(nPerWave, kind=wp)
     fieldMesh = iTemporal
     tTransInfo_G%qOneD = .true.
+    qOneD_G = .true.                    ! what getBZfield goes by
     qFocussing_G = .false.
 
 !   The light does not act back on the electron: its orbit is the undulator's
@@ -182,8 +237,7 @@ contains
     vxOld = 0.0_wp
     vyOld = 0.0_wp
     z2Main = 0.0_wp
-    nTurnPos = 0_ip
-    nTurnNeg = 0_ip
+    turnV = 0.0_wp
 
     do is = 0_ip, nPer * nSteps - 1_ip
 
@@ -209,11 +263,9 @@ contains
 
         if ((irk == 1_ip) .and. (is >= 2_ip * nSteps)) then
           if (is > 2_ip * nSteps) then
-            if (turn(vxOld, vyOld, sdx(1), sdy(1)) > 0.0_wp) then
-              nTurnPos = nTurnPos + 1_ip
-            else
-              nTurnNeg = nTurnNeg + 1_ip
-            end if
+            turnNow = sense(turn(vxOld, vyOld, sdx(1), sdy(1)))
+            if (is == 2_ip * nSteps + 1_ip) turnV = turnNow
+            if (turnNow /= turnV) turnV = 0.0_wp
           end if
           vxOld = sdx(1)
           vyOld = sdy(1)
@@ -236,17 +288,13 @@ contains
 
     end do
 
-    turnV = 0.0_wp
-    if (nTurnNeg == 0_ip) turnV = 1.0_wp
-    if (nTurnPos == 0_ip) turnV = -1.0_wp
-
 !   The undulator field itself, an eighth of a period apart
 
     ctx%und%undulator_position = iUndMain_G
     z = 5.3_wp * lamw
     call getBFields(zero, zero, z, bx1, by1, bz1, ctx%und, ctx%frame)
     call getBFields(zero, zero, z + 0.125_wp * lamw, bx2, by2, bz2, ctx%und, ctx%frame)
-    turnB = sign(1.0_wp, turn(bx1(1), by1(1), bx2(1), by2(1)))
+    turnB = sense(turn(bx1(1), by1(1), bx2(1), by2(1)))
 
 !   The envelopes of the light laid down in the main section, averaged over
 !   whole wavelengths.  A_c = sqrt(2) Re[B_c exp(-i z2/2rho)] defines them.
@@ -278,19 +326,16 @@ contains
     ratio = envY / envX
 
     deallocate(sAr, sAi, dAr, dAi, sumAr, sumAi)
-    deallocate(procelectrons_G, s_chi_bar_G, dadz_w)
-    qElectronFieldCoupling_G = .true.
-    call releaseRhsWork()
 
   end subroutine radiate
 
 
   !> Magnetic field, electron and light must all turn the same way, in the
-  !! solver mode asked for, and that way must be sense.  The light has the
+  !! solver mode asked for, and that way must be turnExp.  The light has the
   !! circular polarisation s3Exp and the envelope ratio ratioExp.
-  subroutine checkHandedness(undType, fx, fy, qAveraged, sense, s3Exp, ratioExp)
+  subroutine checkHandedness(undType, fx, fy, qAveraged, turnExp, s3Exp, ratioExp)
     character(*), intent(in) :: undType
-    real(kind=wp), intent(in) :: fx, fy, sense, s3Exp
+    real(kind=wp), intent(in) :: fx, fy, turnExp, s3Exp
     logical, intent(in) :: qAveraged
     complex(kind=wp), intent(in) :: ratioExp
 
@@ -301,7 +346,7 @@ contains
     call radiate(undType, fx, fy, qAveraged, turnB, turnV, s3, ratio)
     if (anyExceptions()) return
 
-    @assertEqual(sense, turnB, 0.0_wp, 'undulator field')
+    @assertEqual(turnExp, turnB, 0.0_wp, 'undulator field')
 
 !   pperp holds no quiver in averaged mode, so there is no orbit to look at
 
@@ -358,10 +403,12 @@ contains
 
     call radiate("", 0.5_wp, 1.0_wp, .false., turnB, turnV, s3U, ratioU)
     if (anyExceptions()) return
+    @assertEqual(1.0_wp, turnB, 0.0_wp, 'undulator field')
+    @assertEqual(1.0_wp, turnV, 0.0_wp, 'electron orbit')
+
     call radiate("", 0.5_wp, 1.0_wp, .true., turnB, turnV, s3A, ratioA)
     if (anyExceptions()) return
 
-    @assertEqual(1.0_wp, turnB, 0.0_wp, 'undulator field')
     @assertGreaterThan(s3U, 0.5_wp, 'unaveraged light')
     @assertLessThan(s3U, 0.99_wp, 'unaveraged light')
     @assertEqual(s3U, s3A, tol, 'averaged light')
