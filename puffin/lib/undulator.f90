@@ -247,6 +247,11 @@ end if
           if (.not. ctx%flags%inner_xy_ok) then
             call getInNode(ctx%flags)
             ctx%flags%inner_xy_ok = .true.
+          else if (igoes > 1_ip) then
+            ! Overran the z2 buffer straight after laying it out for these
+            ! very electron positions. The same rounding can only fail the
+            ! same way, so size the buffer exactly from here on - see calcBuff.
+            ctx%field%qExactBuff = .true.
           end if
           call layoutField(ctx%integration%redistribution_length)
           ctx%flags%parallel_arrays_ok = .true.
@@ -390,7 +395,11 @@ end if
     if (tProcInfo_G%qRoot) print*, "Tried rearranging 3 times..."
     if (tProcInfo_G%qRoot) print*, "...didnt work, so stopping..."
     call mpi_finalize(error)
-    stop
+
+!     The output is truncated, so exit non-zero: this must not look like a
+!     successful run to a batch scheduler or script.
+
+    error stop 1
 
   end if
 

@@ -164,6 +164,11 @@ type :: tFieldValues
     integer(kind=ip) :: iParaBas    ! basis for parallelism: electron/field/FFTW
     logical :: qUnique              ! .false. when every rank holds all nodes
     logical :: qStart_new
+
+    ! Set, and then left set, once redistributing has failed to stop an
+    ! electron overrunning the z2 buffer: calcBuff then sizes the buffer by
+    ! its exact bound - see there.
+    logical :: qExactBuff = .false.
 end type tFieldValues
 
 ! ============================================================================

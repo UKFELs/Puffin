@@ -183,11 +183,28 @@ add_pfunit_ctest (puffin_basic_tests
 # one rank. See doc/SERIAL_BUILD.md.
 if (ENABLE_PARALLEL)
 
-  add_pfunit_ctest (puffin_e2e_tests
-    TEST_SOURCES testMPIIntegration.pf
-    LINK_LIBRARIES puffin_mpi
-    MAX_PES 2
-  )
+  # The basic 1D deck, and the same deck with too short a z2 buffer to begin
+  # with (UKFELs/Puffin#128). Entries are case|module|target|ranks;
+  # see testMPIIntegration.pf.in for why the second runs on one.
+  foreach(entry "f1main|testMPIIntegration|puffin_e2e_tests|2"
+                "f1main_short_redist|testMPIShortRedist|puffin_e2e_tests_short_redist|1")
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 F1_CASE)
+    list(GET entry 1 F1_MODULE)
+    list(GET entry 2 F1_TARGET)
+    list(GET entry 3 F1_NPES)
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/${F1_CASE}.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/${F1_CASE}.in" COPYONLY)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegration.pf.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/${F1_MODULE}.pf" @ONLY)
+
+    add_pfunit_ctest (${F1_TARGET}
+      TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${F1_MODULE}.pf"
+      LINK_LIBRARIES puffin_mpi
+      MAX_PES ${F1_NPES}
+    )
+  endforeach()
 
   # As with the 3D test, its own binary so puffin's global allocatables are clean
   add_pfunit_ctest (puffin_e2e_tests_1d_taper
@@ -364,6 +381,27 @@ else()
 
 endif()
 
+
+
+# A run that cannot keep its electrons inside the parallel field has to stop,
+# and must exit non-zero when it does (UKFELs/Puffin#128). This one runs the
+# puffin executable itself, since the exit status is what is being checked.
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/inputs/f1main_no_redist_len.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/inputs/f1main_no_redist_len.in"
+  COPYONLY
+)
+
+set(PUFFIN_FAIL_CMD "$<TARGET_FILE:puffin>|inputs/f1main_no_redist_len.in")
+if (ENABLE_PARALLEL)
+  set(PUFFIN_FAIL_CMD "${MPIEXEC_EXECUTABLE}|${MPIEXEC_NUMPROC_FLAG}|2|${PUFFIN_FAIL_CMD}")
+endif()
+
+add_test(NAME puffin_failed_run_exit_status
+  COMMAND ${CMAKE_COMMAND} "-DCMD=${PUFFIN_FAIL_CMD}" "-DEXPECT=Tried rearranging"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/checkFailedRun.cmake"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+)
 
 
 # Slow full-lattice 3D test — gated by CMake option, not run by default

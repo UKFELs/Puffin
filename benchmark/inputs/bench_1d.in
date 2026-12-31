@@ -11,7 +11,7 @@
 !   write cadence     every 100 steps -> every 600 (I/O kept, but not dominant)
 !
 ! Everything else matches the test deck, so this exercises exactly the code
-! paths covered by testMPIIntegration.pf.
+! paths covered by testMPIIntegration.pf.in.
 !
 
 &MDATA
