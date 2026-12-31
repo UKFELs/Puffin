@@ -637,8 +637,15 @@ subroutine reportHalo(iChoice, wAuto, wMax, qSmooth, qShort)
     if (2_ip * wL + maxval(counts) > nGlob) then
       print "(a)", "   A slab plus its two halos must not be longer than the mesh."
     end if
-    print "(a,i0,a)", "   Use iDiffHalo <= ", wMax, " at this rank count, or iDiffHalo = 0 to have"
-    print "(a)", "   the width chosen, with global diffraction where it does not fit."
+    if (qSmooth) then
+      print "(a,i0,a)", "   Use iDiffHalo <= ", wMax, " at this rank count, or iDiffHalo = 0 to"
+      print "(a)", "   have the width chosen, with global diffraction where it does not fit."
+    else
+
+!     iDiffHalo = 0 needs the smooth filter (chkDiffHalo), so don't offer it
+
+      print "(a,i0,a)", "   Use iDiffHalo <= ", wMax, " at this rank count."
+    end if
 
   case (iHaloGlobal_CG)
 
@@ -659,7 +666,14 @@ subroutine reportHalo(iChoice, wAuto, wMax, qSmooth, qShort)
     if (iDiffHalo == 0_ip) print "(a,i0,a)", " Local z2 diffraction: halo of ", wL, &
       " nodes chosen from the filter's kernel width"
 
-    if (haloTooNarrow(iDiffHalo, wAuto, qSmooth)) then
+!     When no halo is wide enough, wAuto is not a width to recommend
+
+    if (qSmooth .and. (.not. qShort)) then
+      print "(a)", " WARNING: no iDiffHalo holds the smooth filter's kernel on this mesh: an"
+      print "(a)", "   averaged band's edge falls in the damped low band. Set iDiffHalo = 0 (global"
+      print "(a)", "   diffraction here) or qFilter = .false., or keep lambdarPerCell away from"
+      print "(a)", "   1/(2h) for each band h."
+    else if (haloTooNarrow(iDiffHalo, wAuto, qSmooth)) then
       print "(a,i0,a,i0,a)", " WARNING: iDiffHalo = ", iDiffHalo, " is narrower than the ", &
             wAuto, " nodes the smooth filter's kernel needs,"
       print "(a)", "   so the local result will differ from the global one by more than ~1e-5."
@@ -669,13 +683,6 @@ subroutine reportHalo(iChoice, wAuto, wMax, qSmooth, qShort)
         print "(a,i0,a)", "   At this rank count at most ", wMax, " fit: use fewer ranks, or global"
         print "(a)", "   diffraction (iDiffHalo = 0 selects it here)."
       end if
-    end if
-
-    if (qSmooth .and. (.not. qShort)) then
-      print "(a)", " WARNING: no iDiffHalo holds the smooth filter's kernel on this mesh: an"
-      print "(a)", "   averaged band's edge falls in the damped low band. Set iDiffHalo = 0 (global"
-      print "(a)", "   diffraction here) or qFilter = .false., or keep lambdarPerCell away from"
-      print "(a)", "   1/(2h) for each band h."
     end if
 
   end select

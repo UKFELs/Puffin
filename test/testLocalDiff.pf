@@ -234,7 +234,7 @@ contains
 
   @test
   subroutine testAutoDiffHaloFormula()
-    integer(kind=ip) :: npl
+    integer(kind=ip) :: npl, want
     real(kind=wp) :: sigma    ! in units of lambda_r
 
     sigma = 3.0_wp * sqrt(2.0_wp) / (2.0_wp * pi * 0.3_wp)
@@ -246,7 +246,8 @@ contains
     @assertEqual(203_ip, autoHalo(0.3_wp, 1.0_wp / 20.0_wp, 0.005_wp))
 
     do npl = 9, 101, 4
-      @assertEqual(ceiling(4.5_wp * sigma * real(npl-1, wp)), autoHalo(0.3_wp, 1.0_wp / real(npl-1, wp), 0.005_wp))
+      want = ceiling(4.5_wp * sigma * real(npl-1, wp), kind=ip)
+      @assertEqual(want, autoHalo(0.3_wp, 1.0_wp / real(npl-1, wp), 0.005_wp))
     end do
   end subroutine testAutoDiffHaloFormula
 
