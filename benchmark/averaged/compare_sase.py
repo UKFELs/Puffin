@@ -29,11 +29,17 @@ comparing is the statistics of the amplification:
                and NOT band limited: a planar undulator radiates odd harmonics
                the averaged mode cannot carry, so read the spectral table for
                the like-for-like number.
-  gain length  least squares fit of log(power) against zbar over the window
-               where the power is between --fit fractions of its saturation
-               value - by default 1e-4 to 1e-2, which is above the startup
-               lethargy and below the roll-over.  The one number that says
-               whether the two solvers amplify at the same rate.
+  gain length  least squares fit of log(in-band energy) against zbar over the
+               window where that energy is between 1e-4 and 1e-2 of its
+               largest value, which is above the startup lethargy and below
+               the roll-over.  The one number that says whether the two
+               solvers amplify at the same rate.  In band - see band_trace -
+               because total power is not exponential at the bottom of that
+               window: an unaveraged helical run carries a coherent, near-DC
+               field over the slippage length at each bunch end, whose energy
+               grows linearly and is a fifth to a quarter of the total where
+               the window opens (UKFELs/Puffin#141).  The total-power fit is
+               printed as well, to show how much of it that is.
   saturation   the largest power reached and the zbar it is reached at.
   band power   the integral of |A|^2 over z2 at each common /aperp write, total
                and restricted to the band the envelope mesh can hold.  The
@@ -247,14 +253,31 @@ def paired(plain, avg, stem):
     return [(z, zp[z], za[z]) for z in sorted(set(zp) & set(za))]
 
 
+def band_half(avg, k):
+    """Half width in w/wr of the band an averaged run's envelope mesh holds."""
+    return min(0.5 / attr(os.path.join(avg, "run_aperp_%d.h5" % k), "lambdarPerCell"), 0.5)
+
+
+def band_trace(d, ks, half, rho):
+    """[(zbar, int |A|^2 dz2 inside w/wr = 1 +/- half)] over /aperp writes ks."""
+    return [(attr(os.path.join(d, "run_aperp_%d.h5" % k), "zbarTotal"),
+             moments(bands(d, k, rho)[0], 1.0 - half, 1.0 + half)[0]) for k in ks]
+
+
 def gain_length(tr, lo, hi):
     """(gain length in zbar, number of points) from a log-linear fit.
 
     P ~ exp(zbar / Lg) over the window where P is between lo and hi times the
-    largest power in the trace.
+    largest P in the trace.  tr is [(zbar, P, ...)]; give it a band_trace to
+    measure the FEL's growth rate, since total power includes light that is
+    not being amplified.  A trace with no slope to fit gives a gain length of
+    NaN.
     """
-    psat = max(p for _, p, _ in tr)
-    pts = [(z, math.log(p)) for z, p, _ in tr if lo * psat <= p <= hi * psat and p > 0]
+    if not tr:
+        return float("nan"), 0
+    psat = max(t[1] for t in tr)
+    pts = [(t[0], math.log(t[1])) for t in tr
+           if t[1] > 0 and lo * psat <= t[1] <= hi * psat]
     if len(pts) < 3:
         return float("nan"), len(pts)
     n = len(pts)
@@ -262,7 +285,12 @@ def gain_length(tr, lo, hi):
     sl = sum(l for _, l in pts)
     szz = sum(z * z for z, _ in pts)
     szl = sum(z * l for z, l in pts)
-    slope = (n * szl - sz * sl) / (n * szz - sz * sz)
+    denom = n * szz - sz * sz
+    if denom == 0.0:
+        return float("nan"), n
+    slope = (n * szl - sz * sl) / denom
+    if slope == 0.0:
+        return float("nan"), n
     return 1.0 / slope, n
 
 
@@ -356,6 +384,9 @@ def main():
     zp, za = zbars(plain, "integrated"), zbars(avg, "integrated")
     if not zp or not za:
         raise SystemExit("no integrated writes")
+#   First of all, so that swapped arguments fail straight away.
+    if attr(os.path.join(avg, "run_integrated_%d.h5" % za[max(za)]), "qAveraged", 0.0) <= 0.5:
+        raise SystemExit("%s is not an averaged-mode run" % avg)
     if abs(max(zp) - max(za)) > ZTOL * max(abs(max(zp)), 1.0):
         raise SystemExit("runs ended at different zbar (%.6f vs %.6f): a failed "
                          "field rearrangement exits 0, so check the logs"
@@ -382,15 +413,26 @@ def main():
               % (z, pp, pa, pa / pp if pp else float("nan"), bp, ba,
                  ba / bp if bp else float("nan")))
 
-    lgp, np_ = gain_length(tp, FITLO, FITHI)
-    lga, na = gain_length(ta, FITLO, FITHI)
+    fpairs = paired(plain, avg, "aperp")
+    fits = []
+    btp = bta = []
+    if fpairs:
+        half = band_half(avg, fpairs[-1][2])
+        btp = band_trace(plain, [kp for _, kp, _ in fpairs], half, rho)
+        bta = band_trace(avg, [ka for _, _, ka in fpairs], half, rho)
+        fits.append(("in-band energy", btp, bta))
+    fits.append(("total power, NOT a growth rate: includes unamplified light", tp, ta))
     sp_, zsp = saturation(tp)
     sa_, zsa = saturation(ta)
     print()
-    print("  gain length (zbar, P between %.0e and %.0e of saturation)"
+    print("  gain length (zbar, fitted between %.0e and %.0e of the largest value)"
           % (FITLO, FITHI))
-    print("    unaveraged %8.4f  (%d points)" % (lgp, np_))
-    print("    averaged   %8.4f  (%d points)    ratio %.4f" % (lga, na, lga / lgp))
+    for name, xp, xa in fits:
+        lgp, np_ = gain_length(xp, FITLO, FITHI)
+        lga, na = gain_length(xa, FITLO, FITHI)
+        print("   %s" % name)
+        print("    unaveraged %8.4f  (%d points)" % (lgp, np_))
+        print("    averaged   %8.4f  (%d points)    ratio %.4f" % (lga, na, lga / lgp))
     print("  saturation (largest power, and the zbar it first reaches 95% of it)")
     print("    unaveraged  P = %.5e at zbar = %.3f" % (sp_, zsp))
     print("    averaged    P = %.5e at zbar = %.3f    P ratio %.4f, dzbar %+.3f"
@@ -412,18 +454,14 @@ def main():
             if i == len(pairs) - 1:
                 band_end = (ptot, bt)
 
-    fpairs = paired(plain, avg, "aperp")
     if not fpairs:
         print()
         print("  no /aperp write at a common zbar - no spectrum")
         return
     zf, kfp, kfa = fpairs[-1]
     spp, _ = bands(plain, kfp, rho)
-    spa, isavg = bands(avg, kfa, rho)
-    if not isavg:
-        raise SystemExit("%s is not an averaged-mode run" % avg)
+    spa, _ = bands(avg, kfa, rho)
     lpc = attr(os.path.join(avg, "run_aperp_%d.h5" % kfa), "lambdarPerCell")
-    half = min(0.5 / lpc, 0.5)
 
 #   The power table above is total power.  Early on, before the fundamental
 #   runs away, most of the unaveraged run's field is spontaneous emission
@@ -436,12 +474,13 @@ def main():
     print("  %-8s %-11s %-11s %-8s %-11s %-11s %-8s %-7s %-6s %s"
           % ("zbar", "tot unavg", "tot avg", "ratio", "band unavg", "band avg",
              "ratio", "band sh", "corr", "rel L2"))
-    for z, kp, ka in fpairs:
+    fstep = max(1, len(fpairs) // 16)
+    for i in sorted(set(range(0, len(fpairs), fstep)) | {len(fpairs) - 1}):
+        z, kp, ka = fpairs[i]
         bp, _ = bands(plain, kp, rho)
         ba, _ = bands(avg, ka, rho)
         tp_, ta_ = sum(w for _, w in bp), sum(w for _, w in ba)
-        ep_ = moments(bp, 1.0 - half, 1.0 + half)[0]
-        ea_ = moments(ba, 1.0 - half, 1.0 + half)[0]
+        ep_, ea_ = btp[i][1], bta[i][1]
         c, l2 = correlation(plain, kp, avg, ka, rho)
         print("  %-8.3f %-11.4e %-11.4e %-8.4f %-11.4e %-11.4e %-8.4f %-7.5f %-6.4f %.4f"
               % (z, tp_, ta_, ta_ / tp_ if tp_ else float("nan"), ep_, ea_,

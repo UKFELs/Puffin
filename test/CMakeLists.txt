@@ -608,9 +608,17 @@ find_package(Python3 COMPONENTS Interpreter QUIET)
 if(NOT Python3_Interpreter_FOUND)
 
   message(STATUS "No python3 interpreter found: not registering the "
-                 "pyPlotting polarisation tests")
+                 "benchmark and pyPlotting tests")
 
 else()
+
+  # The benchmark comparison scripts are standard library only, so their test
+  # needs nothing beyond the interpreter.
+  add_test(NAME benchmark_compareSase
+    COMMAND ${Python3_EXECUTABLE}
+            "${CMAKE_SOURCE_DIR}/benchmark/averaged/testCompareSase.py"
+  )
+  set_tests_properties(benchmark_compareSase PROPERTIES LABELS "python")
 
   execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy"
     RESULT_VARIABLE PYPLOTTING_NUMPY OUTPUT_QUIET ERROR_QUIET)
