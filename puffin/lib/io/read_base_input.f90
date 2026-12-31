@@ -37,7 +37,12 @@ use H5in, only: readh5fieldfilesingledump
 implicit none (type, external)
 private
 
-public :: filenamenoextension, initializeprocessors, read_in, readh5fieldfilesingledump
+public :: filenamenoextension, initializeprocessors, read_in, readh5fieldfilesingledump, &
+          resolveNodesPerLambdar, nodesPerLambdarUnset
+
+!> What nodesPerLambdar holds before the namelist is read, so that a value set
+!> in the input file can be told from the default. See resolveNodesPerLambdar.
+integer(kind=ip), parameter :: nodesPerLambdarUnset = -huge(1_ip)
 
 
 contains
@@ -380,7 +385,7 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
   sElectronThreshold     = 0.05
   iNumNodesX             = 129
   iNumNodesY             = 129
-  nodesPerLambdar        = 17
+  nodesPerLambdar        = nodesPerLambdarUnset   ! default: resolveNodesPerLambdar
   sFModelLengthX         = 1.0
   sFModelLengthY         = 1.0
   sFModelLengthZ2        = 4.0
@@ -474,6 +479,7 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
 
   iNumNodes(iX_CG) = iNumNodesX
   iNumNodes(iY_CG) = iNumNodesY
+  call resolveNodesPerLambdar(nodesPerLambdar, qAveraged)
   nodesperlambda   = nodesPerLambdar
   sWigglerLength(iX_CG) = sFModelLengthX
   sWigglerLength(iY_CG) = sFModelLengthY
@@ -624,6 +630,39 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
 2000 CONTINUE
 
 END SUBROUTINE read_in
+
+
+!> Give nodesPerLambdar its default, 17, if the input file did not set it, and
+!> warn if it did in averaged mode. There the z2 mesh is set by lambdarPerCell
+!> alone, so whatever nodesPerLambdar says has no effect on the run. Any value
+!> set is warned about, 17 included: it is no less ignored for being the
+!> default.
+!> @param[inout] nNodes nodesPerLambdar as read; nodesPerLambdarUnset if not set
+!> @param[in] qAvg Period-averaged mode (qAveraged)
+!> @param[out] qIgnored True if a value was set and averaged mode ignores it
+
+subroutine resolveNodesPerLambdar(nNodes, qAvg, qIgnored)
+
+  integer(kind=ip), intent(inout) :: nNodes
+  logical, intent(in) :: qAvg
+  logical, intent(out), optional :: qIgnored
+
+  logical :: qIgnoredL
+
+  qIgnoredL = qAvg .and. (nNodes /= nodesPerLambdarUnset)
+  if (present(qIgnored)) qIgnored = qIgnoredL
+
+  if (nNodes == nodesPerLambdarUnset) nNodes = 17_ip
+
+  if (qIgnoredL .and. tProcInfo_G%qRoot) then
+    print "(a,i0,a)", " WARNING: nodesPerLambdar = ", nNodes, &
+          " is ignored in averaged mode (qAveraged)."
+    print "(a)", "   The z2 field mesh is set by lambdarPerCell, the cell size in resonant"
+    print "(a)", "   wavelengths (default 1.0, one node per wavelength). Remove"
+    print "(a)", "   nodesPerLambdar, and set lambdarPerCell to change the mesh."
+  end if
+
+end subroutine resolveNodesPerLambdar
 
 !********************************************************
 

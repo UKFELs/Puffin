@@ -42,7 +42,7 @@ section of `doc/manual.tex`. The accuracy map and its harness are in `benchmark/
 | W4 | Compatibility: periodic mesh, lattices, detuning/tapers, restart | **Done** — guards in (#134), detuned/taper per-particle `xi/p2` in #149; one `dev` bug left open (#132) | — | #149, #132 |
 | W5 | Diagnostics, dump metadata and viz tools | **Done** — metadata & viz (#134), per-band power datasets & viz (#176), phase-wrap fix (#182), handedness pinned to the undulator field (#143) | — | #176 |
 | W6 | Finish the accuracy map | Partly done — 1D planar SASE validated, harmonic back-action measured (negligible), 1D CSE in open PR #163; rho scan (#130), helical SASE (#141), A-term, 5th-harmonic gap, and 3D SASE left | — | #130, #141, PR #163 |
-| W7 | Housekeeping: buffer bug, benchmarks, defaults | Partly done — scaled 3D averaged decks in #162; `calcBuff` / exit-0 (#128), `NBZ2_G`, and mesh defaults (#140) open | — | #128, #140 |
+| W7 | Housekeeping: buffer bug, benchmarks, defaults | Partly done — scaled 3D averaged decks in #162; z2 mesh defaults and validation done (#140); `calcBuff` / exit-0 (#128) and `NBZ2_G` open | — | #128, #140 |
 
 Raised by this work:
 
@@ -864,8 +864,7 @@ Done, in order of landing on `dev`:
 Open, tracked in GitHub issues:
 
 1. **W7 housekeeping & correctness** — `calcBuff` rounding & non-zero exit on failed
-   rearrangement (#128), `NBZ2_G` node-count scaling (with #172), mesh defaulting/validation
-   (#140), and regenerating the `shcse_big` and `clara_full` goldens after #180 (before the
+   rearrangement (#128), `NBZ2_G` node-count scaling (with #172), and regenerating the `shcse_big` and `clara_full` goldens after #180 (before the
    next `dev` -> `master` PR: the big test checks power to 1e-12). Scaled 3D averaged decks
    landed in #162; a quick averaged case in `run_benchmarks.py` is still open.
 2. **W6 accuracy map** — helical 1D SASE refined reference (#141), `rho` scan for the ~1%
