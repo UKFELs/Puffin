@@ -50,7 +50,8 @@ Raised by this work:
 |---|---|---|
 | Periodic meshes with under 2 active nodes per rank fail, and corrupt `/power`, in both solver modes; temporal meshes are exact | W4 | `dev` — open as #132 |
 | `NBZ2_G` sizes the z2 absorbing boundary in nodes, not length | W2, W7 | open (with W7 / #172) |
-| `calcBuff` short-buffer failure & failed field rearrangement exiting with status 0 | W7 | **fixed** on `dev` in PR #188 (#128); 2-rank frequent-redistribution sensitivity filed as #189 |
+| `calcBuff` short-buffer failure & failed field rearrangement exiting with status 0 | W7 | **fixed** on `dev` in PR #188 (#128) |
+| On more than one rank, the first RK4 stage after a field redistribution or a diffraction step read a zero or out-of-date copy of the neighbour's nodes, so results depended on the layout (`~1e-8` to `1e-6` in field over the e2e decks) | W7 | **fixed** on `fix/issue-189-redist-drift` (#189) — buffer exchanged in `outer2InnerEnv`; 1 to 4 ranks now agree to round-off; default-suite multi-rank goldens regenerated, `shcse_big` / `clara_full` pending under #170 |
 | `compare_sase.py` fitted the gain length to total power, which in an unaveraged helical run includes a near-DC field at the bunch ends: read 5-6% long at every mesh | W6 / #141 | **fixed** on `dev` in PR #193 — fitted in band |
 | `shuntBeam` places the beam a tenth of a *field* cell from the mesh start, so the same beam sits at a different z2 origin in the two modes | W6 | benign; documented in `compare_sase.py` |
 | Planar and elliptical Bessel factor evaluated for the carrier: radiation at a red-detuned module's own resonance f was under-coupled (needs JJ(f xi)) | W4, W6 | **fixed** in #149 — `xi_j / p2_j`; planar and elliptical goldens regenerated |
@@ -846,7 +847,9 @@ have landed on `dev`; `NBZ2_G` and a quick averaged benchmark remain open.
   through `puffin_main` so `main.f90` finalises MPI and exits 1 (covered by
   `puffin_e2e_tests_short_redist`, `puffin_e2e_tests_failed_run`, and
   `puffin_failed_run_exit_status`). A separate 2-rank sensitivity to frequent
-  redistribution (`~5e-8` in field) was filed as #189.
+  redistribution (`~5e-8` in field), filed as #189, was a missing exchange of the field
+  buffer after a redistribution or a diffraction step; with it fixed the short-buffer test
+  runs on 2 ranks, beside `puffin_e2e_tests_every_redist`.
 - **#140 (z2 mesh defaults & validation) — Done in PR #191 (`3cee03b`).** Keeps
   `lambdarPerCell = 1.0` default, warns once on root when `nodesPerLambdar` is explicitly
   set in averaged mode, and rejects sub-cell periodic meshes / temporal simple beams as
@@ -895,7 +898,7 @@ Done, in order of landing on `dev`:
 Open, tracked in GitHub issues:
 
 1. **W7 housekeeping & release prep** — `NBZ2_G` node-count scaling (with #172),
-   regenerating `shcse_big` and `clara_full` goldens after #169 and #180 (#170, before the
+   regenerating `shcse_big` and `clara_full` goldens after #169, #180 and #189 (#170, before the
    next `dev` -> `master` PR: the big test checks power to 1e-12), and a quick averaged
    case in `run_benchmarks.py`.
 2. **W6 accuracy map** — `rho` scan for the ~1%
