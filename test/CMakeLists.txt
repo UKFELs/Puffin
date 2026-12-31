@@ -174,6 +174,7 @@ endif()
 add_pfunit_ctest (puffin_basic_tests
   TEST_SOURCES testTests.pf testFFunctions.pf testLatticeElements.pf testAveraging.pf
                testPower.pf testLocalDiff.pf testTransBoundary.pf testHandedness.pf
+               testPeriodicBuffer.pf
   LINK_LIBRARIES puffin_mpi
 )
 
@@ -220,12 +221,32 @@ if (ENABLE_PARALLEL)
     MAX_PES 2
   )
 
-  # 3D test gets its own binary so puffin's global allocatables are clean
-  add_pfunit_ctest (puffin_e2e_tests_3d
-    TEST_SOURCES testMPIIntegration3D.pf
-    LINK_LIBRARIES puffin_mpi
-    MAX_PES 2
-  )
+  # The 3D CLARA single slice, and the same deck with a z2 buffer longer than
+  # its periodic mesh (UKFELs/Puffin#197), on 1 and 2 ranks. Each gets its own
+  # binary so puffin's global allocatables are clean, and its own copy of the
+  # deck, as the output files are named after it. Entries are
+  # name|case|target|ranks.
+  foreach(entry "clara_test|clara_test|puffin_e2e_tests_3d|2"
+                "clara_long_redist|clara_long_redist|puffin_e2e_tests_3d_long_redist|2"
+                "clara_long_redist_1rank|clara_long_redist|puffin_e2e_tests_3d_long_redist_1rank|1")
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 CLARA_NAME)
+    list(GET entry 1 CLARA_CASE)
+    list(GET entry 2 CLARA_TARGET)
+    list(GET entry 3 CLARA_NPES)
+    set(CLARA_MODULE "test3D_${CLARA_NAME}")
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${CLARA_CASE}.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${CLARA_NAME}.in" COPYONLY)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegration3D.pf.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/${CLARA_MODULE}.pf" @ONLY)
+
+    add_pfunit_ctest (${CLARA_TARGET}
+      TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${CLARA_MODULE}.pf"
+      LINK_LIBRARIES puffin_mpi
+      MAX_PES ${CLARA_NPES}
+    )
+  endforeach()
 
   # Undulator polarisations and averaged mode, 1D. One small deck per case
   # (see testMPIIntegrationPolarisation.pf.in), each configured from the same
@@ -426,6 +447,16 @@ else()
 
   configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/1D/pol_seed_circ.in"
                  "${CMAKE_CURRENT_BINARY_DIR}/inputs/1D/pol_seed_circ.in" COPYONLY)
+
+  # Periodic mesh with a z2 buffer longer than the mesh (UKFELs/Puffin#197).
+  # Its own binary, so puffin's global allocatables are clean.
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/clara_long_redist.in"
+                 "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/clara_long_redist.in" COPYONLY)
+
+  add_pfunit_ctest (puffin_e2e_tests_serial_3d_long_redist
+    TEST_SOURCES testSerial3DLongRedist.pf
+    LINK_LIBRARIES puffin_mpi
+  )
 
 endif()
 

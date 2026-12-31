@@ -1,0 +1,69 @@
+!> Unit tests for the length of the periodic wraparound buffer - see
+!! maxPeriodicBuff in para_field.f90 (UKFELs/Puffin#197).
+!!
+!! No MPI.
+
+module testPeriodicBuffer
+
+  use pFUnit
+  use puffin_kinds, only: ip
+  use ParaField, only: maxPeriodicBuff
+
+  implicit none
+
+contains
+
+  !! One rank owns the whole mesh, so the period is what limits the buffer
+
+  @test
+  subroutine testOneRankStopsShortOfThirdAlias()
+
+    @assertEqual(19_ip, maxPeriodicBuff(21_ip, 21_ip))
+    @assertEqual(1_ip, maxPeriodicBuff(3_ip, 3_ip))
+    @assertEqual(0_ip, maxPeriodicBuff(2_ip, 2_ip))
+
+  end subroutine testOneRankStopsShortOfThirdAlias
+
+
+  !! With more ranks it is the nodes rank 0 owns, as it always was
+
+  @test
+  subroutine testManyRanksLimitedByRankZero()
+
+    @assertEqual(10_ip, maxPeriodicBuff(11_ip, 21_ip))
+    @assertEqual(5_ip, maxPeriodicBuff(6_ip, 21_ip))
+    @assertEqual(1_ip, maxPeriodicBuff(2_ip, 4_ip))
+
+  end subroutine testManyRanksLimitedByRankZero
+
+
+  !! With the longest buffer allowed, count the copies of each physical node
+  !! among the mesh and its buffer. The wraparound exchange pairs one mesh
+  !! node with one other copy, so none may have a third.
+
+  @test
+  subroutine testNoNodeHeldThreeTimes()
+
+    integer(kind=ip) :: nz2, mainlen, node, iphys
+    integer(kind=ip), allocatable :: copies(:)
+
+    do nz2 = 2_ip, 40_ip
+      do mainlen = 2_ip, nz2
+
+        allocate(copies(nz2 - 1_ip))
+        copies = 0_ip
+
+        do node = 1_ip, nz2 + maxPeriodicBuff(mainlen, nz2)
+          iphys = mod(node - 1_ip, nz2 - 1_ip) + 1_ip
+          copies(iphys) = copies(iphys) + 1_ip
+        end do
+
+        @assertLessThanOrEqual(maxval(copies), 2_ip)
+        deallocate(copies)
+
+      end do
+    end do
+
+  end subroutine testNoNodeHeldThreeTimes
+
+end module testPeriodicBuffer

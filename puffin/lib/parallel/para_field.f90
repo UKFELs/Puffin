@@ -29,7 +29,7 @@ implicit none (type, external)
 private
 
 public :: getinnode, getlocalfieldindices, inner2outer, &
-           ioutInfo_G, iTemporal, outer2inner, pupd8, redist2fftwlt, &
+           ioutInfo_G, iTemporal, maxPeriodicBuff, outer2inner, pupd8, redist2fftwlt, &
            redistbackfft, tTransInfo_G, upd8a, upd8da, updateglobalpow
 
 
@@ -1628,6 +1628,34 @@ contains
 
 
 
+!> Longest wraparound buffer (bz2PB) the last rank can keep on a periodic mesh.
+!>
+!> The mesh repeats every nz2-1 nodes, so node nz2 is node 1 again, and buffer
+!> node nz2+j is node j+1. The wraparound exchange pairs nodes nz2 to nz2+bz2PB
+!> on the last rank with nodes 1 to bz2PB+1 on rank 0, and handles each pair
+!> once. That limits the buffer in two ways:
+!>
+!>   - bz2PB+1 <= mainlen: rank 0 must own every node it is paired with.
+!>   - bz2PB <= nz2-2: the buffer must stop short of node 2*nz2-1, which is
+!>     node 1 a third time. It would be paired with node nz2, itself only a
+!>     copy of node 1, so what is deposited there would never reach node 1.
+!>
+!> The second limit only bites on one rank: with more, rank 0 owns at most
+!> nz2-2 nodes. Electrons slipping past the shorter buffer make the field
+!> redistribute, as on any number of ranks (UKFELs/Puffin#197).
+
+  pure function maxPeriodicBuff(mainlen, nz2) result(maxBuff)
+
+    integer(kind=ip), intent(in) :: mainlen   ! nodes owned by rank 0
+    integer(kind=ip), intent(in) :: nz2       ! nodes in the whole mesh
+    integer(kind=ip) :: maxBuff
+
+    maxBuff = min(mainlen - 1_ip, nz2 - 2_ip)
+
+  end function maxPeriodicBuff
+
+
+
   subroutine calcBuff(dz, sEta, sGammaR, sAw, field, pqSq)
 
 ! Subroutine to setup the 'buffer' region
@@ -1778,7 +1806,7 @@ contains
 
 !      maxbz2PB = 1_ip
 
-      if (tProcInfo_G%qRoot) maxbz2PB = field%mainlen - 1_ip
+      if (tProcInfo_G%qRoot) maxbz2PB = maxPeriodicBuff(field%mainlen, nz2_G)
 
 !      print*, 'field%bz2PB', field%bz2PB
 
