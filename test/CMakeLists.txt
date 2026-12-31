@@ -265,14 +265,15 @@ if (ENABLE_PARALLEL)
   endforeach()
 
   # Prototype 3D diffraction options (PR #161) on a small short-bunch CSE deck.
-  # Entries are case|golden: diff_local_cut is checked against the global
-  # diff_smooth_rs golden, which it must reproduce to round-off (see
-  # testMPIIntegration3DDiff.pf.in), so it has no golden of its own.
+  # Entries are case|golden: diff_local_cut and diff_local_auto are checked
+  # against the global diff_smooth_rs golden, which they must reproduce to
+  # round-off (see testMPIIntegration3DDiff.pf.in), so they have none of their own.
   set(PUFFIN_DIFF_CASES
     "diff_fused|diff_fused"
     "diff_smooth_rs|diff_smooth_rs"
     "diff_local_blend|diff_local_blend"
     "diff_local_cut|diff_smooth_rs"
+    "diff_local_auto|diff_smooth_rs"
   )
 
   foreach(f diff_cse_beam.in diff_cse_seed.in)

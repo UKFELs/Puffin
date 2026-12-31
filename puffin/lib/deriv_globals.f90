@@ -417,10 +417,13 @@ logical   ::  qDiffLocal         ! Diffract each rank's z2 slab with its own loc
 logical   ::  qDiffBlend         ! With qDiffLocal: cross-fade neighbouring slabs
                                  ! over the halo instead of cutting hard between
                                  ! them, so the step cannot amplify the field
-integer(kind=ip) :: iDiffHalo    ! halo width for qDiffLocal, in z2 nodes. At
-                                 ! most (mesh - largest slab)/2, and with
-                                 ! qDiffBlend half the shortest slab; checked
-                                 ! at the first step (LocalDiff:maxDiffHalo)
+integer(kind=ip) :: iDiffHalo    ! halo width for qDiffLocal, in z2 nodes. 0 is
+                                 ! automatic: the smooth filter's kernel width
+                                 ! (LocalDiff:autoDiffHalo), or global
+                                 ! diffraction if that does not fit. At most
+                                 ! (mesh - largest slab)/2, and with qDiffBlend
+                                 ! half the shortest slab; checked at the first
+                                 ! step (LocalDiff:maxDiffHalo)
 
 
 logical   ::  qAveraged_G        ! Period-averaged (SVEA) mode? The field

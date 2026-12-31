@@ -1338,6 +1338,32 @@ Length of the diffraction step, in units of the undulator period. Usually $=1$. 
 
 During the field diffraction step, the lower frequencies are filtered out. This sets the cutoff for the high-pass filter, in units of the reference resonant frequency - (so should usually be $\leq 0.3$). [0.3]
 
+{\bf qSmoothFilter}
+
+Logical. If {\bf .true.}, the diffraction step's high-pass filter rolls off smoothly around the cutoff {\bf sFiltFrac} instead of cutting hard at it. Below the cutoff the field is not diffracted, and with {\bf qFilter} it is damped at {\bf sFiltDamp} e-folds per undulator period. Needs a nonzero cutoff: a run with none (a periodic mesh with {\bf sperwaves} $\leq 1.1$, or {\bf sFiltFrac} $\leq 0$) is rejected at setup. (Prototype) [.false.]
+
+{\bf qDiffLocal}
+
+Logical. If {\bf .true.}, each MPI process diffracts its own slab of the field in $\bar{z}_2$, extended by a halo of {\bf iDiffHalo} nodes from its neighbours on each side, instead of taking part in a Fourier transform of the whole mesh. This is faster on long meshes, and approximate: the halo must hold the diffraction filter's kernel in $\bar{z}_2$, so use it with {\bf qSmoothFilter = .true.}. It also selects an absorbing boundary applied in real space. On one process the whole mesh is transformed as usual. (Prototype) [.false.]
+
+{\bf qDiffBlend}
+
+Logical. With {\bf qDiffLocal}, cross-fades neighbouring slabs over the halo instead of cutting between them, so that the diffraction step can never amplify the field. The error then falls more slowly as the halo widens. (Prototype) [.false.]
+
+{\bf iDiffHalo}
+
+Width of the {\bf qDiffLocal} halo on each side of a slab, in $\bar{z}_2$ nodes. The default, $0$, is automatic: with {\bf qSmoothFilter} the filter's kernel is a Gaussian in $\bar{z}_2$ of width
+\begin{equation}
+\sigma_z = \frac{3\sqrt{2}}{2\pi \, \mathtt{sFiltFrac}} \lambda_r,
+\end{equation}
+$2.25$ resonant wavelengths at {\bf sFiltFrac} $= 0.3$, and the halo is $4.5\sigma_z$, rounded up to whole nodes and never fewer than $20$. The minimum is what sets it on the coarse mesh of averaged mode with {\bf lambdarPerCell} $\gtrsim 0.5$. This width is calibrated for a relative difference of around $10^{-5}$ from the whole-mesh transform, in the field within $30\%$ of the resonant frequency, after 10 to 20 undulator periods. The difference grows in proportion to the distance propagated, and can reach $10^{-4}$ with {\bf qDiffBlend}. It does not grow with shorter diffraction steps, and hardly depends on the transverse mesh, except in averaged mode at the 20-node minimum, where halving the transverse node spacing raised it about tenfold, to $10^{-5}$.
+
+A slab and its two halos may be no longer than the mesh, and with {\bf qDiffBlend} the halo may be at most half the shortest slab, so the widest halo allowed falls as processes are added. If the automatic width does not fit, the run says so and uses the whole-mesh transform, which is exact. It does the same in averaged mode where no halo is wide enough, because one edge of a band's mesh falls in the damped low frequencies: for the fundamental at the default settings, {\bf lambdarPerCell} from about $0.36$ to $0.8$, unless {\bf qFilter = .false.}. A positive {\bf iDiffHalo} is used as given: the run stops if it does not fit, and warns if it is narrower than the automatic width. A negative one is rejected at setup, as is $0$ with {\bf qSmoothFilter = .false.}: the hard filter's kernel falls off only as $1/$distance, so it has no width to choose, and an explicit {\bf iDiffHalo} is needed. (Prototype) [0]
+
+{\bf sFiltDamp}
+
+Damping rate of the frequencies below the cutoff with {\bf qSmoothFilter} and {\bf qFilter}, in e-folds of the field per undulator period. [5.0]
+
 {\bf sBeta}
 
 Absorption coefficient for the absorbing boundaries on the transverse grid. [1.0]
