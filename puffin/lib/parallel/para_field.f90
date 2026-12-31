@@ -1706,14 +1706,22 @@ contains
 !   its lower node to lie below bz2, so bz2 must reach floor(z2/dz2) + 2.
 !   Rounding to the nearest node leaves the buffer up to 1.5 cells short.
 !   That is harmless while the slippage over a redistribution interval spans
-!   many cells, as on a mesh resolving the carrier, but on the coarse envelope
-!   mesh of the averaged mode it is a fraction of a cell and the
-!   rearrangement fails outright - so the averaged mode uses the exact bound.
-!   The unaveraged path keeps nint: changing the buffer there changes the
-!   parallel layout, and with it the summation order, so the e2e goldens
-!   would no longer match at 1e-10.
+!   many cells, as it usually does on a mesh resolving the carrier, but not
+!   when it is only a cell or so: on the coarse envelope mesh of the averaged
+!   mode, or with a short sRedistLen. So the averaged mode always uses the
+!   exact bound.
+!
+!   The unaveraged path starts with nint, because changing the buffer changes
+!   the parallel layout, and with it the summation order, so the e2e goldens
+!   would no longer match at 1e-10. An electron overrunning the buffer is
+!   always caught (parallel_arrays_ok), never silently wrong: UndSection
+!   redistributes and redoes the step, and if that overruns too it sets
+!   qExactBuff (UKFELs/Puffin#128). Only runs that nint would have stopped
+!   get that far, so all others keep their layout. Note that nint
+!   is never as large as the exact bound, so "use the exact bound only where
+!   nint falls short" would be the same as using it always.
 
-    if (present(pqSq)) then
+    if (present(pqSq) .or. field%qExactBuff) then
       field%bz2 = floor(bz2_len / sLengthOfElmZ2_G, kind=ip) + 2_ip
     else
       field%bz2 = nint(bz2_len / sLengthOfElmZ2_G)

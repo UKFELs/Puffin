@@ -1,7 +1,7 @@
 !> 1D MPI integration test for a lattice-driven, linearly tapered run.
 !!
 !! Cut down from inputs/simple/1D/osc-linear-taper/shorter. The other 1D e2e
-!! test (testMPIIntegration.pf) runs a single bare undulator module straight
+!! test (testMPIIntegration.pf.in) runs a single bare undulator module straight
 !! out of the main input deck; this one drives the 1D solver from a lattice
 !! file instead, so it covers ground that test does not:
 !!

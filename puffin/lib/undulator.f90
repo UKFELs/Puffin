@@ -27,7 +27,8 @@ use AdapterGlobals, only: PopulateIntegrationStateFromGlobals, UpdateGlobalsFrom
   PopulateUndulatorFromGlobals, UpdateGlobalsFromUndulator
 use Globals, only: qResume_G
 use ParallelSetUp, only: Get_time
-use mpi, only: mpi_barrier, mpi_finalize
+use IO, only: tErrorLog_G, log_error
+use mpi, only: mpi_barrier
 
 
 implicit none (type, external)
@@ -40,7 +41,7 @@ public :: undsection
 contains
 
 
-  subroutine UndSection(iM, sZ, ctx)
+  subroutine UndSection(iM, sZ, ctx, qOK)
 
 ! -----------------------------------------------------------------------
 ! Remaining globals used in UndSection that CANNOT be removed yet.
@@ -60,10 +61,12 @@ contains
 ! iM   - Which lattice module is this?
 ! sZ   - zbar position through the machine
 ! ctx  - simulation context owned by puffin_main
+! qOK  - .false. if the module could not be completed; the run must then stop
 
     integer(kind=ip), intent(in) :: iM
     real(kind=wp), intent(inout) :: sZ
     type(tSimulationContext), intent(inout) :: ctx
+    logical, intent(out) :: qOK
 
 
 ! Local args
@@ -84,6 +87,8 @@ contains
 !   means calls such as upd8a never pass a subobject of ctx alongside ctx.
 
     type(tRK4Workspace) :: work
+
+  qOK = .false.
 
   call Get_time(locTimeSt)
 
@@ -241,27 +246,34 @@ end if
       igoes = 1_ip
       do
         call rk4par(sZl, ctx%integration%step_size, qDiffrctd, ctx, work)
+
+!         Test the step before the count: the step after the third
+!         rearrangement may well have worked.
+
+        if (ctx%flags%parallel_arrays_ok) exit
         if (igoes>3_ip) exit
-        if (.not. ctx%flags%parallel_arrays_ok) then
-          call deallact_rk4_arrs(ctx%field, work, qKeep=.true.)
-          if (.not. ctx%flags%inner_xy_ok) then
-            call getInNode(ctx%flags)
-            ctx%flags%inner_xy_ok = .true.
-          end if
-          call layoutField(ctx%integration%redistribution_length)
-          ctx%flags%parallel_arrays_ok = .true.
-          call allact_rk4_arrs(ctx%field, work)
+
+        call deallact_rk4_arrs(ctx%field, work, qKeep=.true.)
+        if (.not. ctx%flags%inner_xy_ok) then
+          call getInNode(ctx%flags)
           ctx%flags%inner_xy_ok = .true.
-        else
-          exit
+        else if (igoes > 1_ip) then
+          ! Overran the z2 buffer straight after laying it out for these
+          ! very electron positions. The same rounding can only fail the
+          ! same way, so size the buffer exactly from here on - see calcBuff.
+          ctx%field%qExactBuff = .true.
         end if
+        call layoutField(ctx%integration%redistribution_length)
+        ctx%flags%parallel_arrays_ok = .true.
+        call allact_rk4_arrs(ctx%field, work)
+        ctx%flags%inner_xy_ok = .true.
         igoes = igoes + 1_ip
       end do
 
     end if
 
 
-    if (igoes>3) exit
+    if (.not. ctx%flags%parallel_arrays_ok) exit
 
 !                  Increment z position
 !       (we now have solution at zbar + sStepsize)
@@ -385,12 +397,20 @@ end if
   call deallact_rk4_arrs(ctx%field, work)
 
 
-  if (igoes>3_ip) then
+  if (.not. ctx%flags%parallel_arrays_ok) then
 
     if (tProcInfo_G%qRoot) print*, "Tried rearranging 3 times..."
     if (tProcInfo_G%qRoot) print*, "...didnt work, so stopping..."
-    call mpi_finalize(error)
-    stop
+    if (ctx%flags%inner_xy_ok) then
+      call log_error("Electrons overran the parallel field buffer in z2, and " // &
+                     "redistributing did not make room - try a larger sRedistLen", &
+                     tErrorLog_G)
+    else
+      call log_error("Electrons left the inner transverse mesh, and " // &
+                     "redistributing did not make room for them", tErrorLog_G)
+    end if
+    qOK = .false.
+    return
 
   end if
 
@@ -409,6 +429,8 @@ end if
 
   call UpdateGlobalsFromIntegrationState(ctx%integration)
   call UpdateGlobalsFromUndulator(ctx%und)
+
+  qOK = .true.
 
 contains
 

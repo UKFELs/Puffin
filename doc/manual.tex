@@ -1340,7 +1340,7 @@ Absorption coefficient for the absorbing boundaries on the transverse grid. [1.0
 
 {\bf sRedistLen, iRedistStp}
 
-Parallel tuning parameters, controlling the buffer length needed by each MPI process, and the number of steps per redistribution stage, respectively. [4.0, 60]
+Parallel tuning parameters, controlling the buffer length needed by each MPI process, and the number of steps per redistribution stage, respectively. If an electron overruns the buffer, the field is redistributed and the step repeated; if that cannot make room for it, the run stops with a non-zero exit status, and \texttt{sRedistLen} should be increased. [4.0, 60]
 
 \newpage
 

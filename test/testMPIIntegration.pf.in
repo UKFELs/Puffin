@@ -1,8 +1,15 @@
 !> This test module tests Puffin by running a complete 1D FEL simulation
 !! with MPI support. It reads input files, runs the Puffin executable
 !! via mpirun, and validates the results.
+!!
+!! Configured by test/CMakeLists.txt into one test file per deck, all held to
+!! the same f1main reference: f1main itself, and f1main_short_redist, which
+!! differs only in its parallel tuning and so must give the same answer.
+!! The latter runs on one rank: on two, redistributing as often as it does
+!! moves the result by ~1e-7 whatever the buffer length, which is unrelated
+!! to the buffer sizing this case is there to check.
 
-module testMPIIntegration
+module @F1_MODULE@
 
   use pFUnit
   use MPI
@@ -14,15 +21,15 @@ module testMPIIntegration
   use puffin_mpiInfo, only: tProcInfo_G
   implicit none
 
-  character(len=1024_IP) :: test_file_1 = 'inputs/f1main.in'
-  character(len=1024_ip) :: output_file_base = 'inputs/f1main'
+  character(len=1024_IP) :: test_file_1 = 'inputs/@F1_CASE@.in'
+  character(len=1024_ip) :: output_file_base = 'inputs/@F1_CASE@'
 
 contains
 
   !! Test that Puffin simulation runs
   !! This verifies that at least the simulation initializes and runs
 
-  @mpitest(npes=[2])
+  @mpitest(npes=[@F1_NPES@])
   subroutine testPuffinSimulationCompletes(this)
 
     class(MpiTestMethod), intent(inout) :: this
@@ -56,6 +63,7 @@ contains
     print *, 'Testing Puffin simulation completion...'
 
     call puffin_main(test_file_1, qOK)
+    @AssertTrue(qOK)
 
     ! Verify successful execution
     ! Indices below are output file indices, not steps. The counter advances
@@ -166,4 +174,4 @@ contains
 
   end subroutine testPuffinSimulationCompletes
 
-end module testMPIIntegration
+end module @F1_MODULE@
