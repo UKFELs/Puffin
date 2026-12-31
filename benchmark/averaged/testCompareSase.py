@@ -14,7 +14,12 @@ Standard library only, and no h5dump: the readers are replaced.
 
 import cmath
 import math
+import os
+import sys
 import unittest
+
+# Not implied under python -P / PYTHONSAFEPATH=1.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import compare_sase as cs
 
@@ -95,6 +100,14 @@ class GainLength(unittest.TestCase):
         self.assertTrue(math.isnan(lg))
         self.assertEqual(n, 1)
 
+    def test_degenerate_traces_are_nan(self):
+        for tr, npts in (([], 0),
+                         ([(1.0, 1e-3)] * 3 + [(2.0, 1.0)], 3),               # one zbar
+                         ([(float(z), 2.0 ** -10) for z in range(4)] + [(9.0, 1.0)], 4)):  # flat
+            lg, n = cs.gain_length(tr, cs.FITLO, cs.FITHI)
+            self.assertTrue(math.isnan(lg))
+            self.assertEqual(n, npts)
+
     def test_band_trace_ignores_the_bunch_end_pedestal(self):
         """In band the known gain length comes back; in total power it does not."""
         band = cs.band_trace("pedestal", self.ks, 0.5, RHO)
@@ -108,6 +121,49 @@ class GainLength(unittest.TestCase):
         for (zb, eb), (zt, et) in zip(band, self.total("clean")):
             self.assertEqual(zb, zt)
             self.assertLess(abs(eb / et - 1.0), 5e-3)
+
+
+class AveragedRun(unittest.TestCase):
+    """The averaged branch: Cartesian envelopes, with a harmonic band beside them."""
+
+    N, DZ = 256, LAMR            # lambdarPerCell = 1
+    BX, BY, B3 = 0.3, 0.4j, 5.0
+
+    def setUp(self):
+        self.saved = cs.field_comps, cs.attr, cs.comp_harmonics
+        self.lpc = 1.0
+#       B_x offset from the carrier by 32 bins of 256, 1/8 of a w/wr; B_y on it.
+        bx = [self.BX * cmath.exp(2j * math.pi * i / 8) for i in range(self.N)]
+        comps = [bx, [self.BY] * self.N, [self.B3] * self.N, [self.B3] * self.N]
+        attrs = {"qAveraged": lambda: 1.0, "zbarTotal": lambda: 2.5,
+                 "lambdarPerCell": lambda: self.lpc}
+        cs.field_comps = lambda d, k: (comps, self.DZ, 2.5)
+        cs.comp_harmonics = lambda d, k: [1, 1, 3, 3]
+        cs.attr = lambda path, name, default=None: attrs[name]()
+
+    def tearDown(self):
+        cs.field_comps, cs.attr, cs.comp_harmonics = self.saved
+
+    def test_band_half(self):
+        for lpc, half in ((0.5, 0.5), (1.0, 0.5), (4.0, 0.125)):
+            self.lpc = lpc
+            self.assertEqual(cs.band_half("avg", 0), half)
+
+    def test_band_trace_sums_both_polarisations_of_the_fundamental_only(self):
+        (z, e), = cs.band_trace("avg", [0], 0.5, RHO)
+        self.assertEqual(z, 2.5)
+        self.assertAlmostEqual(e / (self.N * self.DZ), 0.3 ** 2 + 0.4 ** 2, places=12)
+
+    def test_band_trace_cuts_at_the_band_edge(self):
+        (_, e), = cs.band_trace("avg", [0], 0.1, RHO)
+        self.assertAlmostEqual(e / (self.N * self.DZ), 0.4 ** 2, places=12)
+
+    def test_bands_puts_the_offset_on_the_right_side_of_the_carrier(self):
+        sp, averaged = cs.bands("avg", 0, RHO)
+        self.assertTrue(averaged)
+        x = [f for f, w in sp if abs(w / (self.N * self.DZ) - 0.09) < 1e-9]
+        self.assertEqual(len(x), 1)
+        self.assertAlmostEqual(x[0], 1.0 - 0.125, places=12)
 
 
 if __name__ == "__main__":

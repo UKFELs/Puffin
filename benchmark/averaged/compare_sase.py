@@ -270,8 +270,11 @@ def gain_length(tr, lo, hi):
     P ~ exp(zbar / Lg) over the window where P is between lo and hi times the
     largest P in the trace.  tr is [(zbar, P, ...)]; give it a band_trace to
     measure the FEL's growth rate, since total power includes light that is
-    not being amplified.
+    not being amplified.  A trace with no slope to fit gives a gain length of
+    NaN.
     """
+    if not tr:
+        return float("nan"), 0
     psat = max(t[1] for t in tr)
     pts = [(t[0], math.log(t[1])) for t in tr
            if t[1] > 0 and lo * psat <= t[1] <= hi * psat]
@@ -282,7 +285,12 @@ def gain_length(tr, lo, hi):
     sl = sum(l for _, l in pts)
     szz = sum(z * z for z, _ in pts)
     szl = sum(z * l for z, l in pts)
-    slope = (n * szl - sz * sl) / (n * szz - sz * sz)
+    denom = n * szz - sz * sz
+    if denom == 0.0:
+        return float("nan"), n
+    slope = (n * szl - sz * sl) / denom
+    if slope == 0.0:
+        return float("nan"), n
     return 1.0 / slope, n
 
 
@@ -376,6 +384,9 @@ def main():
     zp, za = zbars(plain, "integrated"), zbars(avg, "integrated")
     if not zp or not za:
         raise SystemExit("no integrated writes")
+#   First of all, so that swapped arguments fail straight away.
+    if attr(os.path.join(avg, "run_integrated_%d.h5" % za[max(za)]), "qAveraged", 0.0) <= 0.5:
+        raise SystemExit("%s is not an averaged-mode run" % avg)
     if abs(max(zp) - max(za)) > ZTOL * max(abs(max(zp)), 1.0):
         raise SystemExit("runs ended at different zbar (%.6f vs %.6f): a failed "
                          "field rearrangement exits 0, so check the logs"
@@ -449,9 +460,7 @@ def main():
         return
     zf, kfp, kfa = fpairs[-1]
     spp, _ = bands(plain, kfp, rho)
-    spa, isavg = bands(avg, kfa, rho)
-    if not isavg:
-        raise SystemExit("%s is not an averaged-mode run" % avg)
+    spa, _ = bands(avg, kfa, rho)
     lpc = attr(os.path.join(avg, "run_aperp_%d.h5" % kfa), "lambdarPerCell")
 
 #   The power table above is total power.  Early on, before the fundamental
