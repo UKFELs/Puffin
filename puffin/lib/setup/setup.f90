@@ -30,7 +30,8 @@ module Setup
    use averaging, only: getAvgBands
    use Read_data, only: read_in, filenamenoextension, initializeprocessors, &
      readh5fieldfilesingledump
-   use checks, only: checkparameters, chkAvgLattice, chkAvgMesh, chkSmoothFilter
+   use checks, only: checkparameters, chkAvgLattice, chkAvgMesh, chkSmoothFilter, &
+     chkDiffHalo
    use ParaField, only: getlocalfieldindices, pupd8
    use write_adapter, only: writeim
    use avwrite, only: initPowerCalc
@@ -234,6 +235,9 @@ contains
       if (.not. qOKL) goto 1000
 
       call chkSmoothFilter(sFiltFrac, qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
+      if (.not. qOKL) goto 1000
+
+      call chkDiffHalo(qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
       if (.not. qOKL) goto 1000
 
 !  end if

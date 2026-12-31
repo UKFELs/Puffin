@@ -345,7 +345,7 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
   qDiffLocal = .false.
   qDiffBlend = .false.
   sFiltDamp = 5.0_wp
-  iDiffHalo = 128_ip
+  iDiffHalo = 0_ip   ! automatic
   qAveraged = .false.
   lambdarPerCell = 1.0_wp
   avgHarmonics = 0_ip

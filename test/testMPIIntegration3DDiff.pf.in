@@ -10,9 +10,11 @@
 !!   diff_fused        qAbsorbFused: spectral absorber in the same trip to
 !!                     k-space as diffraction (global transform, hard filter)
 !!   diff_smooth_rs    qSmoothFilter + qAbsorbRealSpace (global transform)
-!!   diff_local_blend  qDiffLocal + qDiffBlend + qSmoothFilter, 4-node halo:
+!!   diff_local_blend  qDiffLocal + qDiffBlend + qSmoothFilter, 16-node halo:
 !!                     z2-local transform, slabs blended, overlaps returned
-!!   diff_local_cut    qDiffLocal + qSmoothFilter, 5-node halo, hard cut
+!!   diff_local_cut    qDiffLocal + qSmoothFilter, 54-node halo, hard cut
+!!   diff_local_auto   qDiffLocal + qSmoothFilter, automatic halo, which does
+!!                     not fit this mesh: falls back to the global transform
 !!
 !! What is compared, at the final dump: every macroparticle (to 1e-10, as the
 !! other e2e tests) and the integrated power profile 'power' (to 1e-10 of its
@@ -26,6 +28,8 @@
 !! the halo exchange, run bookkeeping and extraction then have to be exactly
 !! right, independently of any stored result. (A shorter halo, or the blend,
 !! is an approximation, so diff_local_blend is a regression golden only.)
+!! diff_local_auto is checked against the same golden: once it falls back it is
+!! the same run as diff_smooth_rs.
 !!
 !! The goldens were generated at 2 ranks on macOS/arm64 with Homebrew
 !! gfortran. To regenerate one, from build/test/:

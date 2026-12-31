@@ -20,7 +20,7 @@ use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, 
                    qAveraged_G, sLambdarPerCell_G, iInputType_G, iGenHom_G, iReadH5_G, &
                    iReadMASP_G, &
                    iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
-                   qSmoothFilter, sperwaves_G, qOneD_G
+                   qSmoothFilter, sperwaves_G, qOneD_G, qDiffLocal, iDiffHalo
 use puffin_mpiInfo, only: tProcInfo_G
 use particleFunctions, only: iTopHatDistribution_CG, gaussian
 use grids, only: getinttypes
@@ -33,7 +33,7 @@ implicit none (type, external)
 private
 
 public :: checkparameters, chkAveraged, chkAvgLattice, chkAvgMesh, getAvgBandGap, chkSmoothFilter, &
-          noDiffFilterCutoff, chkTransBoundary, minTransNodes
+          noDiffFilterCutoff, chkDiffHalo, chkTransBoundary, minTransNodes
 
 
 contains
@@ -258,6 +258,55 @@ pure logical function noDiffFilterCutoff(qPeriodic, sperwaves, sFiltFrac)
   noDiffFilterCutoff = (qPeriodic .and. (sperwaves <= 1.1_wp)) .or. (sFiltFrac <= 0.0_wp)
 
 end function noDiffFilterCutoff
+
+
+!> Reject an iDiffHalo that cannot mean anything, before any work is done: a
+!> negative width, or automatic (0) with the hard filter. Automatic takes the
+!> width of the smooth filter's z2 kernel; the hard cut's kernel falls off only
+!> as 1/distance, so it has no width to take. An explicit width with the hard
+!> filter is allowed, with a warning at the first step. Only a 3D run with
+!> diffraction and qDiffLocal uses iDiffHalo. Whether the width fits the mesh
+!> depends on the decomposition, and is checked there (LocalDiff).
+!> @param[in] qOneD 1D run
+!> @param[in] qDiffraction Diffraction on
+!> @param[out] qOK False if the input is rejected
+
+subroutine chkDiffHalo(qOneD, qDiffraction, qOK)
+
+  logical, intent(in) :: qOneD, qDiffraction
+  logical, intent(out) :: qOK
+
+  qOK = .true.
+  if (.not. qDiffLocal) return
+  if (qOneD .or. (.not. qDiffraction)) return
+
+  if (iDiffHalo < 0_ip) then
+
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a)", " ERROR: iDiffHalo = ", iDiffHalo, " is negative."
+      print "(a)", "   It is a width in z2 nodes: set it above 0, or to 0 to have it chosen from"
+      print "(a)", "   the filter's kernel width."
+    end if
+    call log_error("iDiffHalo must not be negative: set a width in z2 nodes, or 0 "// &
+                   "for automatic.", tErrorLog_G)
+
+  else if ((iDiffHalo == 0_ip) .and. (.not. qSmoothFilter)) then
+
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: qDiffLocal cannot choose the halo (iDiffHalo = 0) for the hard filter:"
+      print "(a)", "   that filter's z2 kernel falls off only as 1/distance, so no width holds it."
+      print "(a)", "   Set qSmoothFilter = .true., or give an explicit iDiffHalo > 0 and accept"
+      print "(a)", "   the error, or run without qDiffLocal."
+    end if
+    call log_error("qDiffLocal with an automatic halo (iDiffHalo = 0) needs "// &
+                   "qSmoothFilter = .true.; with the hard filter, set iDiffHalo > 0.", &
+                   tErrorLog_G)
+
+  end if
+
+end subroutine chkDiffHalo
 
 
 subroutine chkFldBnds(qF, qR, sig, sigEj, cen)

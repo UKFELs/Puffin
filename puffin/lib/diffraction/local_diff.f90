@@ -28,8 +28,14 @@
 !> w falls from 1 to 0 over the 2*iDiffHalo nodes centred on each cut, so
 !> iDiffHalo may be at most half the shortest slab.
 !>
-!> Either way a slab plus its two halos may be no longer than the mesh, and
-!> initLocal stops the run if iDiffHalo breaks a limit (see maxDiffHalo).
+!> Either way a slab plus its two halos may be no longer than the mesh (see
+!> maxDiffHalo). setupLocalDiff settles the halo at the first step:
+!>
+!> - iDiffHalo = 0, the default, is automatic: the width the smooth filter's
+!>   kernel needs (autoDiffHalo). If that does not fit this decomposition, the
+!>   run uses the global transform, which is exact.
+!> - iDiffHalo > 0 is used as given. The run stops if it does not fit, and
+!>   warns if it is narrower than the automatic width.
 !>
 !> diffTransfer is shared with the global path, so the global and local runs
 !> can be compared like for like.
@@ -51,12 +57,26 @@ use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX, C_PTR, C_SIZE_T, C_INT,
 implicit none (type, external)
 private
 
-public :: diffTransfer, filterCutoff, LocalDiffraction, applySmoothSlice
+public :: diffTransfer, filterCutoff, LocalDiffraction, applySmoothSlice, setupLocalDiff
 
-! Exposed for the unit tests (testLocalDiff.pf): the halo bookkeeping and the
-! blend weights, which are pure and need no MPI or field mesh.
+! Exposed for the unit tests (testLocalDiff.pf): the halo bookkeeping, the
+! blend weights and the choice of halo, which are pure and need no MPI or
+! field mesh.
 
-public :: tRun, haloRuns, blendWeight, niceLength, maxDiffHalo
+public :: tRun, haloRuns, blendWeight, niceLength, maxDiffHalo, autoDiffHalo, &
+          dampingEdgeJump, pickDiffHalo, haloTooNarrow
+
+! What pickDiffHalo decides
+
+integer, parameter, public :: iHaloLocal_CG = 1, iHaloGlobal_CG = 2, iHaloReject_CG = 3
+
+! Automatic halo (see autoDiffHalo): its length in widths sigma_z of the smooth
+! filter's z2 kernel, its least length in nodes, and the largest damping jump
+! at the mesh Nyquist edge (see dampingEdgeJump) for which it holds.
+
+real(kind=wp), parameter, public :: sHaloAlpha_CG = 4.5_wp
+integer(kind=ip), parameter, public :: iHaloMin_CG = 20_ip
+real(kind=wp), parameter, public :: sMaxEdgeJump_CG = 1.0e-2_wp
 
 
 !> One contiguous run of z2 slices that one rank sends to another to fill
@@ -78,6 +98,7 @@ end type tBuf
 
 logical, save :: qInit = .false.
 integer(kind=ip), save :: nLoc, myStart, nExt, wL, nGlob
+integer, allocatable, save :: starts(:), counts(:)   ! first z2 slice and slab size of each rank
 type(C_PTR), save :: cbuf, fplanL, bplanL
 complex(C_DOUBLE_COMPLEX), pointer, save :: Aext(:,:,:)
 real(kind=wp), allocatable, save :: kz2Ext(:), kperp2(:,:)
@@ -398,6 +419,111 @@ pure integer(kind=ip) function maxDiffHalo(counts, nG, qBlend)
 end function maxDiffHalo
 
 
+!> Halo width, in z2 nodes, that the smooth filter's kernel needs: the
+!> automatic iDiffHalo, and the width below which an explicit one is warned of.
+!>
+!> The filter's window is an erf step of width cutoff/3 (smoothWindow), so its
+!> z2 kernel has a Gaussian envelope of width
+!>   sigma_z = 3 sqrt(2) / cutoff = 3 sqrt(2) / (2 pi sFiltFrac) lambda_r,
+!> 2.25 lambda_r at sFiltFrac = 0.3. The halo is sHaloAlpha_CG = 4.5 of those,
+!> and at least iHaloMin_CG = 20 nodes: the taper below the z2 Nyquist
+!> wavenumber has a kernel of a fixed number of nodes, which is the longer of
+!> the two on averaged mode's coarse envelope mesh (lambdarPerCell ~ 1, where
+!> sigma_z is only ~2 nodes). An unaveraged mesh is too fine for that floor to
+!> matter at the usual sFiltFrac.
+!>
+!> Both constants are calibrated against global diffraction with the same
+!> filter (UKFELs/Puffin#168), for a relative error of ~1e-5 in the resonant
+!> band with slabs cut hard. The error grows in proportion to the distance
+!> propagated. With qDiffBlend it falls only as a power of the halo, not like
+!> a Gaussian, and is ~1e-5 to 1e-4 at this width.
+!> @param[in] cutoff Filter cutoff in physical kz2, > 0 (filterCutoff)
+!> @param[in] dz2 z2 node spacing
+
+pure integer(kind=ip) function autoDiffHalo(cutoff, dz2)
+
+  real(kind=wp), intent(in) :: cutoff, dz2
+  real(kind=wp) :: nodes
+
+  nodes = sHaloAlpha_CG * 3.0_wp * sqrt(2.0_wp) / (cutoff * dz2)
+
+! A vanishing cutoff asks for more nodes than an integer holds. Any mesh is
+! shorter than huge/4, and callers can still double this.
+
+  nodes = min(nodes, 0.25_wp * real(huge(1_ip), kind=wp))
+  autoDiffHalo = max(iHaloMin_CG, ceiling(nodes, kind=ip))
+
+end function autoDiffHalo
+
+
+!> How far the smooth filter's low-band damping, in e-folds per period, jumps
+!> between the two ends of the z2 mesh's band, kz2 = +-kNyq, which are
+!> neighbours in the discrete spectrum. Where it does, the z2 kernel falls off
+!> only as 1/distance and no halo holds it.
+!>
+!> It is zero unaveraged (kz2Carrier = 0), as the damping is even in kz2. An
+!> averaged band is centred on its carrier instead, and one edge of it can fall
+!> in the damped low band: for the fundamental at sFiltFrac = 0.3, where
+!> lambdarPerCell is about 0.36 to 0.8.
+!> @param[in] kz2Carrier Carrier wavenumber of the band (0 unaveraged)
+!> @param[in] kNyq z2 Nyquist wavenumber
+!> @param[in] cutoff Filter cutoff in physical kz2, > 0
+!> @param[in] damp Damping at kz2 = 0, in e-folds per period (sFiltDamp)
+
+elemental real(kind=wp) function dampingEdgeJump(kz2Carrier, kNyq, cutoff, damp)
+
+  real(kind=wp), intent(in) :: kz2Carrier, kNyq, cutoff, damp
+
+  dampingEdgeJump = abs(damp * (exp(-0.5_wp * ((kz2Carrier + kNyq) / (0.35_wp * cutoff))**2) - &
+                                exp(-0.5_wp * ((kz2Carrier - kNyq) / (0.35_wp * cutoff))**2)))
+
+end function dampingEdgeJump
+
+
+!> Settle the halo width: what iDiffHalo asks for against what fits.
+!> @param[in] iHalo iDiffHalo from the input: > 0 explicit, 0 automatic
+!> @param[in] wAuto Width the kernel needs (autoDiffHalo)
+!> @param[in] qShort The kernel is short enough for some halo to hold it
+!> @param[in] wMax Widest halo this decomposition takes (maxDiffHalo)
+!> @param[out] w Halo to use; for iHaloReject_CG, the one refused
+!> @param[out] iChoice iHaloLocal_CG: z2-local diffraction with halo w.
+!> iHaloGlobal_CG: automatic, and no halo that fits is wide enough, so diffract
+!> globally. iHaloReject_CG: explicit, and too wide; stop the run.
+
+pure subroutine pickDiffHalo(iHalo, wAuto, qShort, wMax, w, iChoice)
+
+  integer(kind=ip), intent(in) :: iHalo, wAuto, wMax
+  logical, intent(in) :: qShort
+  integer(kind=ip), intent(out) :: w
+  integer, intent(out) :: iChoice
+
+  if (iHalo == 0_ip) then
+    w = wAuto
+    iChoice = merge(iHaloLocal_CG, iHaloGlobal_CG, qShort .and. (w <= wMax))
+  else
+    w = iHalo
+    iChoice = merge(iHaloLocal_CG, iHaloReject_CG, w <= wMax)
+  end if
+
+end subroutine pickDiffHalo
+
+
+!> True if an explicit iDiffHalo is narrower than the smooth filter's kernel
+!> needs. With the hard filter no width is enough, and reportDiffFlags says so.
+!> @param[in] iHalo iDiffHalo from the input: > 0 explicit, 0 automatic
+!> @param[in] wAuto Width the kernel needs (autoDiffHalo)
+!> @param[in] qSmooth Smooth filter on
+
+pure logical function haloTooNarrow(iHalo, wAuto, qSmooth)
+
+  integer(kind=ip), intent(in) :: iHalo, wAuto
+  logical, intent(in) :: qSmooth
+
+  haloTooNarrow = qSmooth .and. (iHalo > 0_ip) .and. (iHalo < wAuto)
+
+end function haloTooNarrow
+
+
 !> Blending weight at position e (0-based) of an extended block whose slab has
 !> n nodes and whose halo is w nodes wide: 1 in the middle, falling to 0 over
 !> the 2w nodes centred on each cut, and 0 in any FFT padding beyond. The two
@@ -427,22 +553,29 @@ contains
 end function blendWeight
 
 
-subroutine initLocal(qMeasure)
+!> Settle, before the first step, whether qDiffLocal can split this mesh, and
+!> with what halo. Collective, and every rank reaches the same answer. Stops
+!> the run if an explicit iDiffHalo is too wide.
+!> @param[in] kz2Carrier Carrier wavenumber of each field band (0 unaveraged)
+!> @param[in] qSmooth Smooth filter on
+!> @param[in] qFilt Low band filtered (qFilter)
+!> @param[in] damp Low-band damping, e-folds per period (sFiltDamp)
+!> @param[out] qLocal Diffract locally; if false, use the global transform
 
-  logical, intent(in) :: qMeasure
+subroutine setupLocalDiff(kz2Carrier, qSmooth, qFilt, damp, qLocal)
 
-  integer, allocatable :: starts(:), counts(:)
-  type(tRun), allocatable :: runs(:)
-  integer :: p, me, nproc, ierr, i, flag, mine(2)
-  integer(kind=ip) :: maxk, m, wMax
-  real(kind=wp) :: Lext
+  real(kind=wp), intent(in) :: kz2Carrier(:), damp
+  logical, intent(in) :: qSmooth, qFilt
+  logical, intent(out) :: qLocal
 
-  me = tProcInfo_G%rank
+  integer :: nproc, ierr, mine(2), iChoice
+  integer(kind=ip) :: wAuto, wMax
+  real(kind=wp) :: cutoff
+  logical :: qShort
+
   nproc = tProcInfo_G%size
   nLoc = tTransInfo_G%loc_nz2
   myStart = tTransInfo_G%loc_z2_start
-  wL = iDiffHalo
-  if (wL < 0) error stop "LocalDiff: iDiffHalo must be >= 0"
   nGlob = NZ2_G
   if (fieldMesh == iPeriodic) nGlob = NZ2_G - 1_ip
 
@@ -451,26 +584,119 @@ subroutine initLocal(qMeasure)
   call MPI_ALLGATHER(mine(1), 1, MPI_INTEGER, starts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
   call MPI_ALLGATHER(mine(2), 1, MPI_INTEGER, counts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
 
-!     Reject a halo too wide for this decomposition (see maxDiffHalo). Every
-!     rank has the same counts, so every rank stops here together.
+!     The kernel's width is known only for the smooth filter. chkDiffHalo has
+!     rejected automatic with the hard one, and qShort = .false. would send it
+!     to the global transform.
+
+  cutoff = filterCutoff()
+  qShort = qSmooth .and. (cutoff > 0.0_wp)
+  wAuto = iHaloMin_CG
+  if (qShort) then
+    wAuto = autoDiffHalo(cutoff, sLengthOfElmZ2_G)
+    if (qFilt) qShort = all(dampingEdgeJump(kz2Carrier, pi / sLengthOfElmZ2_G, cutoff, damp) &
+                            <= sMaxEdgeJump_CG)
+  end if
 
   wMax = maxDiffHalo(counts, nGlob, qDiffBlend)
-  if (wL > wMax) then
-    if (tProcInfo_G%qroot) then
-      print "(a,i0,a)", " ERROR: iDiffHalo = ", wL, " is too wide for qDiffLocal on this z2 mesh."
-      print "(a,i0,a,i0,a,i0,a)", "   The mesh has ", nGlob, " distinct z2 nodes over ", &
-            count(counts > 0), " ranks; the largest slab is ", maxval(counts), " nodes."
-      if (qDiffBlend .and. 2_ip * wL > minval(counts, mask=counts > 0)) then
-        print "(a,i0,a)", "   qDiffBlend needs 2 * iDiffHalo <= the shortest slab (", &
-              minval(counts, mask=counts > 0), " nodes)."
-      end if
-      if (2_ip * wL + maxval(counts) > nGlob) then
-        print "(a)", "   A slab plus its two halos must not be longer than the mesh."
-      end if
-      print "(a,i0,a)", "   Use iDiffHalo <= ", wMax, " at this rank count."
+  call pickDiffHalo(iDiffHalo, wAuto, qShort, wMax, wL, iChoice)
+  qLocal = (iChoice == iHaloLocal_CG)
+
+  if (tProcInfo_G%qroot) call reportHalo(iChoice, wAuto, wMax, qSmooth, qShort)
+
+!     Every rank has the same counts, so every rank stops here together.
+
+  if (iChoice == iHaloReject_CG) error stop "LocalDiff: iDiffHalo too wide"
+
+end subroutine setupLocalDiff
+
+
+!> Root-rank account of the halo setupLocalDiff settled on.
+!> @param[in] iChoice Outcome of pickDiffHalo
+!> @param[in] wAuto Width the kernel needs (autoDiffHalo)
+!> @param[in] wMax Widest halo this decomposition takes (maxDiffHalo)
+!> @param[in] qSmooth Smooth filter on
+!> @param[in] qShort The kernel is short enough for some halo to hold it
+
+subroutine reportHalo(iChoice, wAuto, wMax, qSmooth, qShort)
+
+  integer, intent(in) :: iChoice
+  integer(kind=ip), intent(in) :: wAuto, wMax
+  logical, intent(in) :: qSmooth, qShort
+
+  select case (iChoice)
+
+  case (iHaloReject_CG)
+
+    print "(a,i0,a)", " ERROR: iDiffHalo = ", wL, " is too wide for qDiffLocal on this z2 mesh."
+    print "(a,i0,a,i0,a,i0,a)", "   The mesh has ", nGlob, " distinct z2 nodes over ", &
+          count(counts > 0), " ranks; the largest slab is ", maxval(counts), " nodes."
+    if (qDiffBlend .and. 2_ip * wL > minval(counts, mask=counts > 0)) then
+      print "(a,i0,a)", "   qDiffBlend needs 2 * iDiffHalo <= the shortest slab (", &
+            minval(counts, mask=counts > 0), " nodes)."
     end if
-    error stop "LocalDiff: iDiffHalo too wide"
-  end if
+    if (2_ip * wL + maxval(counts) > nGlob) then
+      print "(a)", "   A slab plus its two halos must not be longer than the mesh."
+    end if
+    print "(a,i0,a)", "   Use iDiffHalo <= ", wMax, " at this rank count, or iDiffHalo = 0 to have"
+    print "(a)", "   the width chosen, with global diffraction where it does not fit."
+
+  case (iHaloGlobal_CG)
+
+    print "(a)", " qDiffLocal: using global diffraction, with the real-space absorber."
+    if (qShort) then
+      print "(a,i0,a,i0,a)", "   The filter's kernel needs a halo of ", wAuto, &
+            " nodes, and this z2 mesh takes at most ", wMax, " at"
+      print "(a)", "   this rank count. Global diffraction is exact; fewer ranks or a longer"
+      print "(a)", "   mesh would let it split."
+    else
+      print "(a)", "   No halo holds the filter's kernel here: an averaged band's edge falls in"
+      print "(a)", "   the damped low band. Global diffraction is exact; to split, keep"
+      print "(a)", "   lambdarPerCell away from 1/(2h) for each band h, or set qFilter = .false.."
+    end if
+
+  case default
+
+    if (iDiffHalo == 0_ip) print "(a,i0,a)", " Local z2 diffraction: halo of ", wL, &
+      " nodes chosen from the filter's kernel width"
+
+    if (haloTooNarrow(iDiffHalo, wAuto, qSmooth)) then
+      print "(a,i0,a,i0,a)", " WARNING: iDiffHalo = ", iDiffHalo, " is narrower than the ", &
+            wAuto, " nodes the smooth filter's kernel needs,"
+      print "(a)", "   so the local result will differ from the global one by more than ~1e-5."
+      if (wAuto <= wMax) then
+        print "(a)", "   Set iDiffHalo = 0 to have the width chosen."
+      else
+        print "(a,i0,a)", "   At this rank count at most ", wMax, " fit: use fewer ranks, or global"
+        print "(a)", "   diffraction (iDiffHalo = 0 selects it here)."
+      end if
+    end if
+
+    if (qSmooth .and. (.not. qShort)) then
+      print "(a)", " WARNING: no iDiffHalo holds the smooth filter's kernel on this mesh: an"
+      print "(a)", "   averaged band's edge falls in the damped low band. Set iDiffHalo = 0 (global"
+      print "(a)", "   diffraction here) or qFilter = .false., or keep lambdarPerCell away from"
+      print "(a)", "   1/(2h) for each band h."
+    end if
+
+  end select
+
+end subroutine reportHalo
+
+
+!> Build the halo exchange, buffers and FFT plans for the halo setupLocalDiff
+!> settled on.
+
+subroutine initLocal(qMeasure)
+
+  logical, intent(in) :: qMeasure
+
+  type(tRun), allocatable :: runs(:)
+  integer :: p, me, nproc, i, flag
+  integer(kind=ip) :: maxk, m
+  real(kind=wp) :: Lext
+
+  me = tProcInfo_G%rank
+  nproc = tProcInfo_G%size
 
   allocate(sends(0), recvs(0), selfs(0))
   do p = 0, nproc - 1
@@ -534,7 +760,8 @@ subroutine initLocal(qMeasure)
 end subroutine initLocal
 
 
-!> Diffract the FFTW-layout slab Afftw in place over a step h.
+!> Diffract the FFTW-layout slab Afftw in place over a step h. setupLocalDiff
+!> must have chosen local diffraction first.
 
 subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
 
