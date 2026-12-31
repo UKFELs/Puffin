@@ -19,6 +19,13 @@
 !!                           qSmoothFilter, 6-node halo, real-space absorber
 !!                           AbsorbRealSpace with kRef = |kz2Carrier|).
 !!
+!!   avg_harm_3d_planar_1rank
+!!                           avg_harm_3d_planar on one rank, against the same
+!!                           two-rank golden. The deck is noise-free, so the
+!!                           two must agree to round-off. They did not when
+!!                           diffraction left each rank's copy of its
+!!                           neighbour's nodes out of date (UKFELs/Puffin#189).
+!!
 !! What is compared at the final dump (index 2, step 32):
 !!   1. Every macroparticle (x, y, z2, px, py, gam) to 1e-10 against the
 !!      committed electron golden (~142 KB per case).
@@ -48,7 +55,7 @@
 !!
 !! This file is a template. test/CMakeLists.txt configures one copy per case,
 !! each built into its own test binary so puffin_main starts from clean
-!! globals. This copy runs @AVGHARM_CASE@.
+!! globals. This copy runs @AVGHARM_NAME@.
 
 module @AVGHARM_MODULE@
 
@@ -76,7 +83,8 @@ module @AVGHARM_MODULE@
 
   real(kind=wp), parameter :: tol = 1.0e-10_wp
 
-  character(len=*), parameter :: caseName = '@AVGHARM_CASE@'
+  character(len=*), parameter :: caseName = '@AVGHARM_CASE@'   ! names the goldens
+  character(len=*), parameter :: runName  = '@AVGHARM_NAME@'   ! names the deck and its output
   logical, parameter :: qExpectY = @AVGHARM_EXPECT_Y@
   character(len=5), parameter :: COMP_LABELS(N_COMP) = &
     ['h1_Bx', 'h1_By', 'h3_Bx', 'h3_By', 'h5_Bx', 'h5_By']
@@ -141,7 +149,7 @@ contains
   end subroutine getGoldenBandMetrics
 
 
-  @mpitest(npes=[2])
+  @mpitest(npes=[@AVGHARM_NPES@])
   subroutine testAvgHarm3DCase(this)
 
     class(MpiTestMethod), intent(inout) :: this
@@ -160,8 +168,8 @@ contains
     real(kind=wp) :: xv, yv, sumAbsR, sumAbsI, intens, maxAmp, r2Mom
     real(kind=wp) :: ref(5, N_COMP), got(5, N_COMP)
 
-    deck = 'inputs/3D/' // caseName // '.in'
-    outBase = 'inputs/3D/' // caseName
+    deck = 'inputs/3D/' // runName // '.in'
+    outBase = 'inputs/3D/' // runName
 
     call puffin_main(deck, qOK)
     @assertTrue(qOK)
