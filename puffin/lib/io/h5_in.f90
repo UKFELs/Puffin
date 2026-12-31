@@ -619,7 +619,6 @@ contains
     INTEGER(HID_T) :: memspace     !< Dataspace identifier in file
     INTEGER(HID_T) :: plist_id      !< (parallel) Property list identifier
 !    INTEGER(HID_T) :: group_id      !< Group identifier
-!    logical, intent(in) :: qSeparate !<May reinstitute this.
     CHARACTER(LEN=9), PARAMETER :: dsetname = "electrons" !< Dataset name
     character(1024_IP) :: filename
 !    logical, intent(inout) :: qOK

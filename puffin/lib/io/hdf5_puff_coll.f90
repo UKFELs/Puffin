@@ -74,7 +74,6 @@ contains
     INTEGER(HID_T) :: aspace_id     !< Attribute Dataspace identifier
     INTEGER(HID_T) :: atype_id      !< Attribute Data type identifier
     INTEGER(HID_T) :: group_id      !< Group identifier
-!    logical, intent(in) :: qSeparate !<May reinstitute this.
     CHARACTER(LEN=9), PARAMETER :: dsetname = "electrons" !< Dataset name
     CHARACTER(LEN=30) :: aname   !< Attribute name
     character(1024_IP) :: filename !< Filename to write - 1024 chars is overkill but...
@@ -537,8 +536,6 @@ contains
     INTEGER(HID_T) :: atype_id      !< Attribute Data type identifier
     INTEGER(HID_T) :: plist_id      !< Property list id.
 
-! may yet need this, but field data is not separated amongst cores
-!    logical, intent(in) :: qSeparate
     CHARACTER(LEN=5), PARAMETER :: dsetname = "aperp"     ! Dataset name
     CHARACTER(LEN=16) :: aname   ! Attribute name
 !    character(1024_IP), intent(in) :: zDFName
@@ -966,8 +963,6 @@ contains
       integer(HID_T) :: atype_id      !< Attribute Data type identifier
       integer(HID_T) :: plist_id      !< Property list id.
 
-  ! may yet need this, but field data is not separated amongst cores
-  !    logical, intent(in) :: qSeparate
 
       character(len=5), parameter :: dsetname = "aperp"     ! Dataset name
       character(len=16) :: aname   ! Attribute name
