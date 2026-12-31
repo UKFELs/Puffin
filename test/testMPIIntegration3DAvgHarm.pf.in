@@ -4,7 +4,8 @@
 !! Each case runs a small 3D averaged-mode deck (41x41x48 temporal envelope
 !! mesh, lambdarPerCell = 1.0, avgHarmonics = 3, 5, qDiffraction = .true.,
 !! 8 periods at 4 steps/period = 32 steps, 2240 deterministic Halton
-!! macroparticles with iMPsZ2PerWave = 14 > 2*5, q_noise = .false., 2 ranks):
+!! macroparticles with iMPsZ2PerWave = 14 > 2*5, q_noise = .false.), on 2 ranks
+!! unless noted:
 !!
 !!   avg_harm_3d_planar      plane-pole undulator, default global diffraction
 !!                           path (global FFTW-MPI transform + spectral

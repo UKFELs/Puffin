@@ -30,9 +30,7 @@
 !! The golden files were generated at 2 ranks. Since the field buffer has been
 !! exchanged after every redistribution (UKFELs/Puffin#189), which this deck
 !! does every 10 steps, runs at 1, 3 and 4 ranks agree with 2 to ~1e-14 in the
-!! field; before that the field differed by 1.4e-6 between 1 rank and 2. The
-!! macroparticles are compared in file order, though, and that does depend on
-!! the rank count.
+!! field; before that the field differed by 1.4e-6 between 1 rank and 2.
 !!
 !! Two full runs of this input at 2 ranks were compared and every dataset in
 !! all three output files came back bit-identical, so the tolerances below are
@@ -141,10 +139,10 @@ module testMPIIntegration1DTaper
   ! where before the getP2 fix the same quantity sat at 1.28e-9, a factor of
   ! 13 outside it. Varying OpenMP thread count instead moves power by
   ! 6.3e-15. Those figures were measured against the earlier Linux/x86
-  ! goldens. Against the arm64 ones before UKFELs/Puffin#189 (built with FMA contraction), a
-  ! Debug build without contraction is the reverse proxy: its worst margin is
-  ! 9.7e-12 relative, on power, the same factor of 10. The margins printed
-  ! below state each run's own numbers.
+  ! goldens. Against the arm64 ones before UKFELs/Puffin#189 (built with FMA
+  ! contraction), a Debug build without contraction is the reverse proxy: its
+  ! worst margin is 9.7e-12 relative, on power, the same factor of 10. The
+  ! margins printed below state each run's own numbers.
   real(kind=WP), parameter :: INT_REL_TOL = 1.0e-10_WP
 
   character(len=1024_IP) :: test_file_1      = 'inputs/1D/osc_taper.in'
