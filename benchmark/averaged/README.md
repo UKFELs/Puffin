@@ -42,11 +42,12 @@ from shot noise instead of a seed, on `sase.in` / `sase_beam.in`:
 
 ```sh
 python3 run_compare_sase.py                             # defaults: --np 4 --avg 1:2 --plain 12:30 24:60 48:120
-python3 run_compare_sase.py --und helical --plain 12:30 # the other polarisation
+python3 run_compare_sase.py --und helical               # the other polarisation
 python3 run_compare_sase.py --avg 1:1 1:2 2:2 --plain 12:30
 python3 run_compare_sase.py --seeds 1,2,3,4,5 --plain 12:30 --reuse    # ensemble
 python3 run_compare_sase.py --sigej 0.01 --plain 12:30  # sharper bunch ends
-python3 compare_sase.py <plain_dir> <avg_dir> 0.005 helical   # full tables
+python3 compare_sase.py <plain_dir> <avg_dir> 0.005    # full tables
+python3 testCompareSase.py                             # tests of the gain-length fit
 ```
 
 **Run both polarisations.** `--und` defaults to `planepole`, the deck's own
@@ -66,8 +67,9 @@ grow seven orders of magnitude out of the noise and saturate. The z2 sampling
 is 8 macroparticles per resonant wavelength rather than `deck.in`'s 4, so the
 beam's own Nyquist is above the third harmonic the planar undulator radiates.
 `run_compare_sase.py` is slower than its seeded sibling: at 4 ranks the
-averaged runs take ~20 s each and the unaveraged ones 3.4, 6.7 and 12.6 minutes
-at `nodesPerLambdar` 12, 24 and 48.
+averaged runs took ~20 s each and the unaveraged ones 3.4, 6.7 and 12.6 minutes
+at `nodesPerLambdar` 12, 24 and 48 when this was written. On an M-series Mac in
+2026-12 they take ~5 s, and 18, 35 and 67 s.
 
 **Two things have to be got right for this to be a comparison at all.**
 
@@ -111,8 +113,9 @@ does for the seeded deck and is the wrong expectation here: SASE amplifies by
 seven orders of magnitude, so anything the two solvers disagree about is
 amplified through the gain and the two fields become different shots with the
 same statistics. `compare_sase.py` compares the statistics of the
-amplification - power against zbar, the gain length fitted over the window
-where the power is between 1e-4 and 1e-2 of saturation, the saturation power
+amplification - power against zbar, the gain length fitted to the *in-band*
+field energy over the window where that is between 1e-4 and 1e-2 of its largest
+value, the saturation power
 and the zbar it first reaches 95% of it, the spectrum's centre and RMS width,
 bunching, and the band-resolved field energy at each `/aperp` write. It also
 reports the normalised overlap of the two envelopes, which measures directly
@@ -124,7 +127,10 @@ envelope, whose bins are offsets about the carrier, `w/wr = 1 - 4 pi rho f_m`.
 The band an envelope mesh can hold is `1 +/- 1/(2 lambdarPerCell)`, and the
 `band` columns restrict both runs to it, which is the like-for-like power
 comparison - total power counts the harmonics and the broadband spontaneous
-emission the averaged mode is not carrying and never claimed to.
+emission the averaged mode is not carrying and never claimed to. The gain
+length is fitted in band for the same reason: until 2026-12-31 it was fitted to
+total power, which for a helical undulator does not measure the growth rate -
+see "Helical SASE" below. `compare_sase.py` prints both fits.
 
 `sBeta = 0` in `sase.in`, but unlike the 3D deck that is not working around the
 `NBZ2_G` node count: in 1D `qDiffraction = .false.`, and both the absorber and
@@ -148,8 +154,11 @@ saturates at zbar ~ 19.
 | unaveraged n = 24, 60 steps | 402 s | 0.8874 | 1.7007 | 18.85 | 0.995990 | 5.024e-3 |
 | unaveraged n = 48, 120 steps | 756 s | 0.8842 | 1.7089 | 18.85 | 0.995878 | 5.089e-3 |
 
-Gain length is fitted over the window where the power is between 1e-4 and 1e-2
-of saturation. Saturation position is the zbar at which the power first reaches
+Gain lengths in this section were fitted to total power. That is safe for this
+planar deck, though not for a helical one: refitted in band on 2026-12-31 the
+five are 0.8853, 0.8855, 0.9022, 0.8872 and 0.8840, none moving by more than
+0.0003. The window is where the power is between 1e-4 and 1e-2 of saturation.
+Saturation position is the zbar at which the power first reaches
 95% of its peak, because past saturation the power oscillates by a few per cent
 and which write holds the maximum is noise.
 
@@ -280,10 +289,98 @@ growth rate - the envelope mesh is not what limits the exponential regime of a
 1D SASE run - but it is right about the saturated field. 1-2 λr/cell remains the
 recommendation, 4 is tolerable before saturation, 8 is not.
 
+### Helical SASE (2026-12-31)
+
+**Helical agrees as well as planar does. The 6.4% gain-length gap first reported
+(UKFELs/Puffin#141) was the fit, not the physics.** Same deck, `--und helical`,
+4 ranks, `iRandSeed = 1`, averaged at 1 λr/cell and 2 steps:
+
+| run | gain length, in band | averaged / unaveraged | gain length, total power | averaged / unaveraged |
+| --- | --- | --- | --- | --- |
+| averaged 1 λr/cell, 2 steps | 0.7113 | | 0.7113 | |
+| unaveraged n = 12, 30 steps | 0.7237 | 0.9830 | 0.7596 | 0.9365 |
+| unaveraged n = 24, 60 steps | 0.7124 | 0.9986 | 0.7510 | 0.9472 |
+| unaveraged n = 48, 120 steps | 0.7098 | 1.0022 | 0.7467 | 0.9526 |
+| unaveraged n = 96, 240 steps | 0.7092 | 1.0030 | 0.7458 | 0.9538 |
+
+In band the unaveraged value converges at second order, differences 0.0113,
+0.0026, 0.0006, towards 0.709, and the averaged gain length is 0.3% long against
+that limit - as for planar. At n = 12 the 1.7% is the unaveraged mesh's own
+error, again as for planar (1.8%). Fitted to total power the ratio stalls near
+0.954 however far the reference is refined, so refining alone would have made
+the gap look like a real model error.
+
+*What the total-power fit was picking up.* The unaveraged helical run holds a
+coherent, near-DC field over the slippage length at each bunch end. The beam's
+quiver current drives a field ripple of amplitude ~rho about the carrier's
+phase. The undulator switches on abruptly (`qUndEnds = .false.`), which leaves
+a constant offset, and in the bulk of the bunch ripple and offset cancel at
+whole undulator periods. Over the z2 range that the rounded bunch ends have slipped through,
+only one of the two is present, and it does not cancel. Its energy is
+2 |A|^2 zbar, linear in zbar. Checked on short unaveraged runs at n = 12:
+
+| check | result |
+| --- | --- |
+| shot noise off | still there: 1.29e-4 in int \|A\|^2 at zbar 1.26, against 1.31e-4 with noise |
+| amplitude at the ends | A_y = 7.36e-3 at every phase of the period, A_x ~ 0; 2 \|A\|^2 zbar = 1.36e-4 |
+| spectrum | over 90% within \|w/wr\| < 0.05, and independent of mesh: 1.31e-4 at n = 12, 1.34e-4 at n = 48 |
+| `qUndEnds = .true.` | gone: 3.5e-7 at zbar 2.51, against 2.7e-4 with the abrupt entrance |
+
+At zbar 1.26 it is 99% of the unaveraged field energy. At zbar 7.5, where the
+fit window opens, it is still 23%, which lifts the bottom of the fitted line and
+reads as slower growth. By zbar 11 it is 0.3%. The averaged mode carries only
+the band about the carrier, so its two fits agree. The planar deck hides the
+effect because a planar quiver's ripple passes through zero at whole periods,
+which is where every write is taken.
+
+This is also why the in-band energy ratio in #141 grew only 1.32x where a 6.4%
+difference in gain length would have given about 3x: that table was in band and
+was right.
+
+*What is left, and the A-term.* The two runs stay the same shot: overlap 0.9996
+or better at n = 24, 48 and 96 from zbar 6.3 to 18.9, 0.9987 at worst by the
+end. Against n = 96 the averaged run has saturation power 0.5% low, the same
+saturation position, spectral centre 7e-5 high and width 1.2% narrow. Its
+in-band energy falls from 0.981 of the unaveraged at zbar 1.3 to 0.950 at zbar
+12.6, then returns to 0.994 at the end. Zeroing the radiation-driven transverse
+momentum (`eta p2 A / kappa^2` in `dppdz`) in a scratch build of the unaveraged
+solver, as in the seeded study:
+
+| unaveraged reference | gain length ratio | P_sat ratio | in-band ratio, zbar 12.6 |
+| --- | --- | --- | --- |
+| n = 48 | 1.0022 | 0.9952 | 0.9644 |
+| n = 48, A-term zeroed | 1.0005 | 1.0003 | 0.9918 |
+| n = 96 | 1.0030 | 0.9949 | 0.9500 |
+| n = 96, A-term zeroed | 1.0013 | 1.0000 | 0.9770 |
+
+The term the averaged mode drops is worth 0.17% of the gain length and all of
+the saturation-power difference. That leaves 0.13% in gain length and 2.3% in
+in-band energy at the end of the exponential regime, about half of what there
+was, not accounted for here.
+
+*Ensemble.* `iRandSeed` 1 to 5, averaged at 1 λr/cell and 2 steps against
+unaveraged n = 24:
+
+| | gain length, in band | P_sat | zbar_sat | spectrum centre | RMS width |
+| --- | --- | --- | --- | --- | --- |
+| unaveraged, mean | 0.6947 | 1.7166 | 17.74 | 0.992114 | 7.128e-3 |
+| unaveraged, sd | 0.0108 | 0.1354 | 2.93 | 1.40e-3 | 1.02e-3 |
+| averaged, mean | 0.6938 | 1.7138 | 17.74 | 0.992054 | 7.154e-3 |
+| averaged, sd | 0.0108 | 0.1364 | 2.93 | 1.45e-3 | 1.01e-3 |
+
+The shot-to-shot spread is 1.6% and the paired difference 0.13%, 0.0006 to
+0.0011 shorter in all five: systematic, and mostly the n = 24 reference's own
+0.45% distance from n = 96, which has the opposite sign to the model's residual.
+The large spread in zbar_sat is not scatter in the growth: two of the five shots
+peak at the first saturation and three on the later rise, and both modes agree
+on which. The planar ensemble refitted in band gives 0.8712 against 0.8694, the
+averaged 0.0015 to 0.0020 shorter in every shot, as before.
+
 ### What this does not show
 
-- **One rho, one polarisation, one band.** Everything above is planar at
-  rho = 0.005. The ~1% planar remainder the seeded study is chasing (#130) is
+- **One rho, one band.** Everything above is at rho = 0.005. The sSigEj_G and
+  cell-size scans are planar only, and their gain lengths are total-power fits
+  that have not been redone in band. The ~1% planar remainder the seeded study is chasing (#130) is
   the same size as the residuals here, and nothing here separates them.
 - **1D.** No diffraction, no focusing, no transverse structure, so none of the
   3D deck's concerns are retested.

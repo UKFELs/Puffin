@@ -41,7 +41,7 @@ section of `doc/manual.tex`. The accuracy map and its harness are in `benchmark/
 | W3d | 3D even harmonics & band descriptor | **Part B done** — `tAvgBand` descriptor (#166), first-order 3D even harmonics (#179, #181), B5 decision to stay at first order. **Parts A3 & C open** (real-valued carrier, per-band z2 sampling) | W3c ✅ | #155, #178 |
 | W4 | Compatibility: periodic mesh, lattices, detuning/tapers, restart | **Done** — guards in (#134), detuned/taper per-particle `xi/p2` in #149; one `dev` bug left open (#132) | — | #149, #132 |
 | W5 | Diagnostics, dump metadata and viz tools | **Done** — metadata & viz (#134), per-band power datasets & viz (#176), phase-wrap fix (#182), handedness pinned to the undulator field (#143) | — | #176 |
-| W6 | Finish the accuracy map | Partly done — 1D planar SASE validated, harmonic back-action measured (negligible), 1D CSE in open PR #163; rho scan (#130), helical SASE (#141), A-term, 5th-harmonic gap, and 3D SASE left | — | #130, #141, PR #163 |
+| W6 | Finish the accuracy map | Partly done — 1D planar and helical SASE validated (#141 was the gain-length fit), harmonic back-action measured (negligible), 1D CSE in open PR #163; rho scan (#130), A-term, 5th-harmonic gap, and 3D SASE left | — | #130, #141, PR #163 |
 | W7 | Housekeeping: buffer bug, benchmarks, defaults | Partly done — scaled 3D averaged decks in #162; z2 mesh defaults and validation done (#140); `calcBuff` / exit-0 (#128) and `NBZ2_G` open | — | #128, #140 |
 
 Raised by this work:
@@ -51,6 +51,7 @@ Raised by this work:
 | Periodic meshes with under 2 active nodes per rank fail, and corrupt `/power`, in both solver modes; temporal meshes are exact | W4 | `dev` — open as #132 |
 | `NBZ2_G` sizes the z2 absorbing boundary in nodes, not length | W2, W7 | open (with W7 / #172) |
 | A failed field rearrangement exits with status 0 | W7 | open as #128 |
+| `compare_sase.py` fitted the gain length to total power, which in an unaveraged helical run includes a near-DC field at the bunch ends: read 5-6% long at every mesh | W6 / #141 | **fixed** — fitted in band |
 | `shuntBeam` places the beam a tenth of a *field* cell from the mesh start, so the same beam sits at a different z2 origin in the two modes | W6 | benign; documented in `compare_sase.py` |
 | Planar and elliptical Bessel factor evaluated for the carrier: radiation at a red-detuned module's own resonance f was under-coupled (needs JJ(f xi)) | W4, W6 | **fixed** in #149 — `xi_j / p2_j`; planar and elliptical goldens regenerated |
 | With no lattice file `zundtype_arr(1)` is never set, so `initUndulator` makes `zUndType_G` 32 NULs and the main-input type runs as `'puffin'` with fx, fy | — | **fixed** on `dev` in PR #183 (#150) |
@@ -815,7 +816,24 @@ than one rank the gathered dumps hold the same particles in a different order. E
 else — count, weights, energies, relative z2 — is bit-identical at equal `iRandSeed` and
 equal rank count, verified at 1 and 4 ranks.
 
-Still open: 3D SASE, a second rho, helical SASE, square bunch ends.
+**Helical agrees too; #141's 6.4% was the fit.** The harness fitted the gain length to
+total power. An unaveraged helical run carries, besides the FEL light, a coherent near-DC
+field over the slippage length at each bunch end, left by the abrupt undulator entrance:
+it is there with the shot noise off, gone with `qUndEnds` on, independent of the mesh, and
+still 23% of the power where the fit window opens. The total-power ratio therefore stalls,
+0.9365, 0.9472, 0.9526, 0.9538 at n = 12, 24, 48, 96. Fitted in band, which is what the
+harness now does, it is 0.9830, 0.9986, 1.0022, 1.0030, the same convergence as planar.
+Planar fits move by under 0.0003, since the planar ripple is zero at whole periods, where
+every write is taken.
+
+**The A-term on SASE.** Zeroing it in the unaveraged solver at n = 96 moves the helical
+gain-length ratio from 1.0030 to 1.0013 and saturation power from 0.9949 to 1.0000. In-band
+energy at the end of the exponential regime goes from 0.950 to 0.977, so about half of that
+difference remains unexplained. Five helical shots: spread 1.6%, paired difference 0.13%
+against n = 24, same sign every shot.
+
+Still open: 3D SASE, a second rho, square bunch ends, and the helical in-band remainder
+above.
 
 ## W7 — Housekeeping
 
@@ -856,7 +874,8 @@ Done, in order of landing on `dev`:
 5. **W3** — field storage (`tFieldValues`, #139), general elliptical polarisation (#146),
    odd-harmonic bands (#148), `tAvgBand {freq, harm}` descriptor (#166), 3D harmonic
    diffraction e2e tests (#177), and first-order 3D even harmonics (#179, #181).
-6. **W6, in part** — 1D planar SASE validated from shot noise past saturation (gain length
+6. **W6, in part** — 1D helical SASE validated against a refined reference (gain length to
+   0.3%, saturation power to 0.5%, #141); 1D planar SASE validated from shot noise past saturation (gain length
    to 0.16%, saturation power to 1.2%, spectral centre to 1e-5, bunching to 1.6%, at 44x
    the speed); harmonic back-action measured (negligible); 1D helical CSE benchmarked in
    open PR #163.
@@ -867,7 +886,7 @@ Open, tracked in GitHub issues:
    rearrangement (#128), `NBZ2_G` node-count scaling (with #172), and regenerating the `shcse_big` and `clara_full` goldens after #180 (before the
    next `dev` -> `master` PR: the big test checks power to 1e-12). Scaled 3D averaged decks
    landed in #162; a quick averaged case in `run_benchmarks.py` is still open.
-2. **W6 accuracy map** — helical 1D SASE refined reference (#141), `rho` scan for the ~1%
+2. **W6 accuracy map** — `rho` scan for the ~1%
    planar residual (#130), A-term, 5th-harmonic gap, 3D SASE, and landing PR #163 (1D CSE).
 3. **W3d / #155 follow-ups** — decide on paraxial $E_z$ for 3D even harmonics (#178),
    decide on strongly non-harmonic bands (#164), and remaining #155 parts (A3 real-valued
@@ -883,7 +902,7 @@ shared parallel code that the unaveraged e2e goldens depend on.
 
 Honest limits of what has been shown, rather than open tasks:
 
-- **SASE is validated in 1D (planar), and that changed the picture rather than confirming it.**
+- **SASE is validated in 1D (planar, then helical in #141), and that changed the picture rather than confirming it.**
   Planar, from shot noise, past saturation: gain length to 0.16%, saturation power to 1.2%,
   spectral centre to 1e-5, bunching to 1.6% against the unaveraged solver at
   `nodesPerLambdar = 48` — see W6. Three things in this list were wrong. The two solvers do
@@ -898,8 +917,8 @@ Honest limits of what has been shown, rather than open tasks:
   rate, is what a coarse envelope mesh loses.
 - **Every 3D validation is seeded, noise-free, and flat-top** (helical, plane-pole,
   elliptical, detuned lattices, and periodic 2nd-harmonic decks), and so is every 1D
-  validation except planar SASE (plus 1D helical CSE in open PR #163). 3D SASE has not
-  been run, nor has a second rho (#130), nor a refined-reference helical 1D SASE (#141).
+  validation except planar and helical SASE (plus 1D helical CSE in open PR #163). 3D SASE
+  has not been run, nor has a second rho (#130).
 - **The unaveraged reference is itself still drifting** wherever these residuals are quoted.
   At `nodesPerLambdar = 48` the SASE gain length still moves 0.4% per mesh halving, so the
   0.16% is a limit approached, not a converged value — the same caveat the seeded study's

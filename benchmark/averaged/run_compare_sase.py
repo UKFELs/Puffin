@@ -56,13 +56,14 @@ import subprocess
 import sys
 
 from compare import attr, last_index
-from compare_sase import (FITHI, FITLO, bands, gain_length, moments, noise_match,
-                          saturation, trace)
+from compare_sase import (FITHI, FITLO, band_half, band_trace, bands, gain_length,
+                          moments, noise_match, saturation, trace)
 from run_compare import PUFFIN, RHO, sub
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WRITE_PERIODS = 4        # integrated writes, in undulator periods
-FIELD_PERIODS = 20       # /aperp writes, in undulator periods
+FIELD_PERIODS = 4        # /aperp writes, in undulator periods: the gain length is
+                         # fitted to them, and the window is ~13 writes wide
 PERIODS, SIGEJ, MPS = "340", "0.1", "8"   # the deck's own values; see sase.in
 UND = "planepole"        # sase.in's own undulator
 
@@ -79,7 +80,8 @@ def run(tag, averaged, mesh, steps, seed, und, periods, sigej, mps, nproc, reuse
 
     if reuse and os.path.isdir(workdir):
         ks = last_index(workdir, "integrated")
-        if ks:
+#       A run made with sparser /aperp writes cannot give a gain length.
+        if ks and len(last_index(workdir, "aperp")) > int(periods) // FIELD_PERIODS:
             p = os.path.join(workdir, "run_integrated_%d.h5" % ks[-1])
             if abs(attr(p, "zbarTotal") - int(periods) * 4.0 * math.pi * RHO) < 1e-4:
                 return workdir, float("nan")
@@ -120,19 +122,27 @@ def run(tag, averaged, mesh, steps, seed, und, periods, sigej, mps, nproc, reuse
     if proc.returncode != 0 or "Tried rearranging" in out:
         sys.stderr.write(out[-2000:])
         raise SystemExit("puffin failed for %s" % tag)
+#   Puffin dumps the macroparticles alongside every /aperp write, 7 MB a time.
+#   Only the initial dump is ever read here (noise_match).
+    for k in last_index(workdir, "electrons"):
+        if k != 0:
+            os.remove(os.path.join(workdir, "run_electrons_%d.h5" % k))
     m = re.search(r"Finished undulator module in\s+([0-9.E+-]+)", out)
     return workdir, float(m.group(1)) if m else float("nan")
 
 
 def observables(d, rho):
-    """(gain length, P_sat, zbar_sat, band centre, band RMS width) of one run."""
+    """(gain length, P_sat, zbar_sat, band centre, band RMS width) of one run.
+
+    The gain length is that of the energy in the fundamental band, not of total
+    power - see "gain length" in compare_sase.py.
+    """
     tr = trace(d, last_index(d, "integrated"))
-    lg = gain_length(tr, FITLO, FITHI)[0]
     psat, zsat = saturation(tr)
-    k = last_index(d, "aperp")[-1]
-    sp, averaged = bands(d, k, rho)
-    half = (min(0.5 / attr(os.path.join(d, "run_aperp_%d.h5" % k), "lambdarPerCell"), 0.5)
-            if averaged else 0.5)
+    ks = last_index(d, "aperp")
+    sp, averaged = bands(d, ks[-1], rho)
+    half = band_half(d, ks[-1]) if averaged else 0.5
+    lg = gain_length(band_trace(d, ks, half, rho), FITLO, FITHI)[0]
     _, centre, width = moments(sp, 1.0 - half, 1.0 + half)
     return lg, psat, zsat, centre, width
 
@@ -221,7 +231,7 @@ def main():
         return
 
     seed = seeds[0]
-    avg_runs = []
+    avg_runs, plain_dirs = [], []
     print()
     print(HEAD % COLS)
     for cells, asteps in avgs:
@@ -231,17 +241,18 @@ def main():
                      + observables(wd, RHO)), flush=True)
     for nodes, psteps in plains:
         wd, secs = go("plain_n%s_s%s_r%s" % (nodes, psteps, seed), False, nodes, psteps, seed)
+        plain_dirs.append(wd)
         print(ROW % (("plain %s:%s" % (nodes, psteps), "%.1f s" % secs)
                      + observables(wd, RHO)), flush=True)
         ok, msg = noise_match(wd, avg_runs[0][2])
         print("    shot noise against avg %s:%s - %s"
               % (avg_runs[0][0], avg_runs[0][1], msg), flush=True)
     print()
-#   Print the avg directory that was actually made, suffixes and all, and pass
-#   the undulator through: compare_sase.py needs it for the demodulation
-#   normalisation and defaults to planepole.
-    print("  full tables:  python3 compare_sase.py run_sase_plain_nN_sS_r%s %s %s %s"
-          % (seed, os.path.basename(avg_runs[0][2]), RHO, und))
+#   Print the directories that were actually made, suffixes and all.
+    print("  full tables:")
+    for wd in plain_dirs:
+        print("    python3 compare_sase.py %s %s %s"
+              % (os.path.basename(wd), os.path.basename(avg_runs[0][2]), RHO))
 
 
 if __name__ == "__main__":
