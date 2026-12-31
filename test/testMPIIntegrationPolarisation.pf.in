@@ -12,6 +12,13 @@
 !!   avg_planar_harm_ends  plane-pole, averaged mode with the 3rd and 5th
 !!                         harmonic bands (avgHarmonics = 3, 5)
 !!
+!! and one that differs from pol_helical_ends only in its parallel layout, so
+!! has no golden of its own and is checked against that one:
+!!
+!!   pol_helical_lose_back the section of field behind the active region
+!!                         disappears when the undulator starts
+!!                         (UKFELs/Puffin#196)
+!!
 !! all with undulator ends, so the bx and by entry and exit ramps of each field
 !! branch are in the golden too. Averaged dumps carry two field components,
 !! B_x and B_y, per band, six with the harmonics, and all are compared.
@@ -34,7 +41,7 @@
 !! This file is a template. test/CMakeLists.txt configures one copy per case,
 !! testPol_<case>.pf, each built into its own test binary: puffin_main is run
 !! once per process, as in the other e2e suites, so the global allocatables
-!! start clean. This copy runs @POL_CASE@.
+!! start clean. This copy runs @POL_CASE@ against the @POL_GOLDEN@ golden.
 
 module @POL_MODULE@
 
@@ -55,13 +62,13 @@ module @POL_MODULE@
 
 contains
 
-  !> Run one deck and compare its final dumps with the golden files.
+  !> Run one deck and compare its final dumps with goldName's golden files.
   !! nComp is the number of field components the dumps carry, nStepsFinal the
   !! step the run ends on.  As in f1main, a single module dumps at index 0, at
   !! the end of the module, and for qDumpEnd, so the final full dumps are at 2.
-  subroutine checkCase(caseName, nComp, nStepsFinal)
+  subroutine checkCase(caseName, goldName, nComp, nStepsFinal)
 
-    character(*), intent(in) :: caseName
+    character(*), intent(in) :: caseName, goldName
     integer(kind=ip), intent(in) :: nComp, nStepsFinal
 
     character(len=1024_ip) :: deck, base, fieldOut, elecOut, intOut, &
@@ -87,9 +94,9 @@ contains
     fieldOut = trim(base) // '_aperp_2.h5'
     elecOut = trim(base) // '_electrons_2.h5'
     intOut = trim(base) // '_integrated_2.h5'
-    fieldExp = 'expected/1D/' // caseName // '_expected_field.h5'
-    elecExp = 'expected/1D/' // caseName // '_expected_electrons.h5'
-    intExp = 'expected/1D/' // caseName // '_expected_integrated.h5'
+    fieldExp = 'expected/1D/' // goldName // '_expected_field.h5'
+    elecExp = 'expected/1D/' // goldName // '_expected_electrons.h5'
+    intExp = 'expected/1D/' // goldName // '_expected_integrated.h5'
 
     call puffin_main(deck, qOK)
     @assertTrue(qOK)
@@ -254,7 +261,7 @@ contains
   @mpitest(npes=[2])
   subroutine testPolarisationCase(this)
     class(MpiTestMethod), intent(inout) :: this
-    call checkCase('@POL_CASE@', @POL_NCOMP@_ip, @POL_NSTEPS@_ip)
+    call checkCase('@POL_CASE@', '@POL_GOLDEN@', @POL_NCOMP@_ip, @POL_NSTEPS@_ip)
   end subroutine testPolarisationCase
 
 end module @POL_MODULE@

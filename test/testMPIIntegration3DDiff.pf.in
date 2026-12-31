@@ -15,6 +15,9 @@
 !!   diff_local_cut    qDiffLocal + qSmoothFilter, 54-node halo, hard cut
 !!   diff_local_auto   qDiffLocal + qSmoothFilter, automatic halo, which does
 !!                     not fit this mesh: falls back to the global transform
+!!   diff_smooth_rs_long_redist
+!!                     diff_smooth_rs with the z2 buffer clamped at the end of
+!!                     the mesh, which used to crash (UKFELs/Puffin#196)
 !!
 !! What is compared, at the final dump: every macroparticle (to 1e-10, as the
 !! other e2e tests) and the integrated power profile 'power' (to 1e-10 of its
@@ -29,7 +32,8 @@
 !! right, independently of any stored result. (A shorter halo, or the blend,
 !! is an approximation, so diff_local_blend is a regression golden only.)
 !! diff_local_auto is checked against the same golden: once it falls back it is
-!! the same run as diff_smooth_rs.
+!! the same run as diff_smooth_rs. So is diff_smooth_rs_long_redist, which only
+!! changes the parallel layout.
 !!
 !! The goldens were generated at 2 ranks on macOS/arm64 with Homebrew
 !! gfortran. To regenerate one, from build/test/:

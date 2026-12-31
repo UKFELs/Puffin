@@ -4,11 +4,13 @@
 !!
 !! Configured by test/CMakeLists.txt into one test file per deck, all held to
 !! the same f1main reference: f1main itself, which never redistributes the
-!! parallel field during the run, and two that differ only in their parallel
+!! parallel field during the run, and three that differ only in their parallel
 !! tuning and so must give the same answer. f1main_short_redist starts with
 !! too short a z2 buffer (UKFELs/Puffin#128), and f1main_every_redist
 !! redistributes after every step, which used to move the field by 1.6e-7 and
-!! the electrons by 3.2e-6 on two ranks (UKFELs/Puffin#189).
+!! the electrons by 3.2e-6 on two ranks (UKFELs/Puffin#189). f1main_long_redist
+!! has so long a buffer that it is clamped at the end of the mesh, which used to
+!! crash, and is run on one rank as well as two (UKFELs/Puffin#196).
 
 module @F1_MODULE@
 
@@ -17,7 +19,8 @@ module @F1_MODULE@
   use puffin_kinds
   use puffin_mod, only: puffin_main
   use H5in, only: getMacroparticleCount, readH5BeamDataOntoRootProcess, &
-                  readH5FieldDataOntoRootProcess, getNZ2, getWriteStep
+                  readH5FieldDataOntoRootProcess, getNZ2, getWriteStep, &
+                  readH5Dataset1DOntoRootProcess
   use globals
   use puffin_mpiInfo, only: tProcInfo_G
   implicit none
@@ -56,6 +59,7 @@ contains
     integer(kind=ip) :: nZ2nodes
     real(kind=WP), allocatable :: rfield(:), ifield(:)
     real(kind=WP) :: expected_rfield(511), expected_ifield(511)
+    real(kind=WP) :: power(511), expected_power(511)
 
     ! f1main.in runs a single undulator module of nPeriods=1 at
     ! stepsPerPeriod=30, so the run finishes on step 30.
@@ -142,6 +146,18 @@ contains
     if (tProcInfo_G%qroot) then
       @AssertEqual(rfield, expected_rfield, 1e-10_WP)
       @AssertEqual(ifield, expected_ifield, 1e-10_WP)
+    end if
+
+    ! The power is gathered from the front, active and back sections of the
+    ! field separately, so check it as well as the field it comes from.
+    call readH5Dataset1DOntoRootProcess(trim(test_output_integrated_final_file), &
+      'power', power, nZ2nodes)
+    call readH5Dataset1DOntoRootProcess(trim(expected_integrated_file), &
+      'power', expected_power, nZ2nodes)
+
+    if (tProcInfo_G%qroot) then
+      @AssertTrue(maxval(expected_power) > 0.0_WP)
+      @AssertEqual(expected_power, power, 1e-10_WP * maxval(expected_power))
     end if
 
     inquire(file=test_output_integrated_initial_file, exist=file_exists)

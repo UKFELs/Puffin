@@ -184,18 +184,24 @@ add_pfunit_ctest (puffin_basic_tests
 if (ENABLE_PARALLEL)
 
   # The basic 1D deck, the same deck with too short a z2 buffer to begin with
-  # (UKFELs/Puffin#128), and the same deck redistributing the field after every
-  # step (UKFELs/Puffin#189). Entries are case|module|target|ranks.
-  foreach(entry "f1main|testMPIIntegration|puffin_e2e_tests|2"
-                "f1main_short_redist|testMPIShortRedist|puffin_e2e_tests_short_redist|2"
-                "f1main_every_redist|testMPIEveryRedist|puffin_e2e_tests_every_redist|2")
+  # (UKFELs/Puffin#128), the same deck redistributing the field after every
+  # step (UKFELs/Puffin#189), and the same deck with the buffer clamped at the
+  # end of the mesh, on one rank and two (UKFELs/Puffin#196). Entries are
+  # case|module|target|ranks|deck: the case names the outputs, so that the two
+  # rank counts can run at the same time.
+  foreach(entry "f1main|testMPIIntegration|puffin_e2e_tests|2|f1main"
+                "f1main_short_redist|testMPIShortRedist|puffin_e2e_tests_short_redist|2|f1main_short_redist"
+                "f1main_every_redist|testMPIEveryRedist|puffin_e2e_tests_every_redist|2|f1main_every_redist"
+                "f1main_long_redist|testMPILongRedist|puffin_e2e_tests_long_redist|2|f1main_long_redist"
+                "f1main_long_redist_1rank|testMPILongRedist1Rank|puffin_e2e_tests_long_redist_1rank|1|f1main_long_redist")
     string(REPLACE "|" ";" entry "${entry}")
     list(GET entry 0 F1_CASE)
     list(GET entry 1 F1_MODULE)
     list(GET entry 2 F1_TARGET)
     list(GET entry 3 F1_NPES)
+    list(GET entry 4 F1_DECK)
 
-    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/${F1_CASE}.in"
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/${F1_DECK}.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/inputs/${F1_CASE}.in" COPYONLY)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegration.pf.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/${F1_MODULE}.pf" @ONLY)
@@ -224,14 +230,17 @@ if (ENABLE_PARALLEL)
   # Undulator polarisations and averaged mode, 1D. One small deck per case
   # (see testMPIIntegrationPolarisation.pf.in), each configured from the same
   # template into its own test file and binary, again so puffin_main starts
-  # from clean globals. Entries are case|field components|final step.
+  # from clean globals. Entries are case|field components|final step|golden:
+  # pol_helical_lose_back is pol_helical_ends with a different parallel layout,
+  # and is checked against its golden (UKFELs/Puffin#196).
   set(PUFFIN_POL_CASES
-    "pol_helical_ends|1|180"
-    "pol_elliptical_ends|1|180"
-    "avg_planar_ends|2|24"
-    "avg_helical_ends|2|24"
-    "avg_elliptical_ends|2|24"
-    "avg_planar_harm_ends|6|24"
+    "pol_helical_ends|1|180|pol_helical_ends"
+    "pol_helical_lose_back|1|180|pol_helical_ends"
+    "pol_elliptical_ends|1|180|pol_elliptical_ends"
+    "avg_planar_ends|2|24|avg_planar_ends"
+    "avg_helical_ends|2|24|avg_helical_ends"
+    "avg_elliptical_ends|2|24|avg_elliptical_ends"
+    "avg_planar_harm_ends|6|24|avg_planar_harm_ends"
   )
 
   foreach(f pol_seed_circ.in pol_seed_x.in)
@@ -244,14 +253,15 @@ if (ENABLE_PARALLEL)
     list(GET entry 0 POL_CASE)
     list(GET entry 1 POL_NCOMP)
     list(GET entry 2 POL_NSTEPS)
+    list(GET entry 3 POL_GOLDEN)
     set(POL_MODULE "testPol_${POL_CASE}")
 
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/1D/${POL_CASE}.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/inputs/1D/${POL_CASE}.in" COPYONLY)
     foreach(kind field electrons integrated)
       configure_file(
-        "${CMAKE_CURRENT_SOURCE_DIR}/expected/1D/${POL_CASE}_expected_${kind}.h5"
-        "${CMAKE_CURRENT_BINARY_DIR}/expected/1D/${POL_CASE}_expected_${kind}.h5"
+        "${CMAKE_CURRENT_SOURCE_DIR}/expected/1D/${POL_GOLDEN}_expected_${kind}.h5"
+        "${CMAKE_CURRENT_BINARY_DIR}/expected/1D/${POL_GOLDEN}_expected_${kind}.h5"
         COPYONLY)
     endforeach()
 
@@ -266,12 +276,14 @@ if (ENABLE_PARALLEL)
   endforeach()
 
   # Prototype 3D diffraction options (PR #161) on a small short-bunch CSE deck.
-  # Entries are case|golden: diff_local_cut and diff_local_auto are checked
-  # against the global diff_smooth_rs golden, which they must reproduce to
+  # Entries are case|golden: diff_local_cut, diff_local_auto and
+  # diff_smooth_rs_long_redist (UKFELs/Puffin#196) are checked against the
+  # global diff_smooth_rs golden, which they must reproduce to
   # round-off (see testMPIIntegration3DDiff.pf.in), so they have none of their own.
   set(PUFFIN_DIFF_CASES
     "diff_fused|diff_fused"
     "diff_smooth_rs|diff_smooth_rs"
+    "diff_smooth_rs_long_redist|diff_smooth_rs"
     "diff_local_blend|diff_local_blend"
     "diff_local_cut|diff_smooth_rs"
     "diff_local_auto|diff_smooth_rs"
@@ -381,10 +393,39 @@ if (ENABLE_PARALLEL)
 
 else()
 
-  add_pfunit_ctest (puffin_e2e_tests_serial
-    TEST_SOURCES testSerialIntegration.pf
-    LINK_LIBRARIES puffin_mpi
-  )
+  # The f1main deck, and the two decks whose z2 buffer reaches the end of the
+  # mesh (UKFELs/Puffin#196), each against the golden of the parallel build.
+  # Entries are module|target|deck|golden|final step.
+  foreach(entry
+      "testSerialIntegration|puffin_e2e_tests_serial|f1main|f1main|30"
+      "testSerialLongRedist|puffin_e2e_tests_serial_long_redist|f1main_long_redist|f1main|30"
+      "testSerialLoseBack|puffin_e2e_tests_serial_lose_back|1D/pol_helical_lose_back|1D/pol_helical_ends|180")
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 SER_MODULE)
+    list(GET entry 1 SER_TARGET)
+    list(GET entry 2 SER_CASE)
+    list(GET entry 3 SER_GOLDEN)
+    list(GET entry 4 SER_NSTEPS)
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/${SER_CASE}.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/${SER_CASE}.in" COPYONLY)
+    foreach(kind field electrons integrated)
+      configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/expected/${SER_GOLDEN}_expected_${kind}.h5"
+        "${CMAKE_CURRENT_BINARY_DIR}/expected/${SER_GOLDEN}_expected_${kind}.h5"
+        COPYONLY)
+    endforeach()
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testSerialIntegration.pf.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/${SER_MODULE}.pf" @ONLY)
+
+    add_pfunit_ctest (${SER_TARGET}
+      TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${SER_MODULE}.pf"
+      LINK_LIBRARIES puffin_mpi
+    )
+  endforeach()
+
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/1D/pol_seed_circ.in"
+                 "${CMAKE_CURRENT_BINARY_DIR}/inputs/1D/pol_seed_circ.in" COPYONLY)
 
 endif()
 
