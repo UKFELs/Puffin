@@ -270,7 +270,7 @@ subroutine read_in(zfilename, &
   logical :: qOneD, qFieldEvolve, qElectronsEvolve, &
              qElectronFieldCoupling, qFocussing, &
              qDiffraction, qDump, qUndEnds, qhdf5, qsdds, &
-             qscaled, qInitWrLat, qDumpEnd, qAveraged, qNodesIgnored
+             qscaled, qInitWrLat, qDumpEnd, qAveraged
 
   integer(kind=ip) :: iNumNodesX, iNumNodesY, nodesPerLambdar
   real(kind=wp) :: sFModelLengthX, sFModelLengthY, sFModelLengthZ2
@@ -479,7 +479,7 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
 
   iNumNodes(iX_CG) = iNumNodesX
   iNumNodes(iY_CG) = iNumNodesY
-  call resolveNodesPerLambdar(nodesPerLambdar, qAveraged, qNodesIgnored)
+  call resolveNodesPerLambdar(nodesPerLambdar, qAveraged)
   nodesperlambda   = nodesPerLambdar
   sWigglerLength(iX_CG) = sFModelLengthX
   sWigglerLength(iY_CG) = sFModelLengthY
@@ -645,13 +645,16 @@ subroutine resolveNodesPerLambdar(nNodes, qAvg, qIgnored)
 
   integer(kind=ip), intent(inout) :: nNodes
   logical, intent(in) :: qAvg
-  logical, intent(out) :: qIgnored
+  logical, intent(out), optional :: qIgnored
 
-  qIgnored = qAvg .and. (nNodes /= nodesPerLambdarUnset)
+  logical :: qIgnoredL
+
+  qIgnoredL = qAvg .and. (nNodes /= nodesPerLambdarUnset)
+  if (present(qIgnored)) qIgnored = qIgnoredL
 
   if (nNodes == nodesPerLambdarUnset) nNodes = 17_ip
 
-  if (qIgnored .and. tProcInfo_G%qRoot) then
+  if (qIgnoredL .and. tProcInfo_G%qRoot) then
     print "(a,i0,a)", " WARNING: nodesPerLambdar = ", nNodes, &
           " is ignored in averaged mode (qAveraged)."
     print "(a)", "   The z2 field mesh is set by lambdarPerCell, the cell size in resonant"

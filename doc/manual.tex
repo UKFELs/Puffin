@@ -1164,7 +1164,7 @@ Number of nodes in the field mesh to use in the longitudinal dimension per refer
 
 {\bf lambdarPerCell}
 
-Longitudinal field mesh spacing in reference resonant wavelengths, used in place of {\bf nodesPerLambdar} in the period-averaged mode ({\bf qAveraged} $=$ .true.), where the mesh holds an envelope and need not resolve the resonant wavelength. The envelope bandwidth it can represent is roughly $\pm 1/(2\times${\bf lambdarPerCell}$)$ of the resonant frequency. The default is one resonant wavelength per cell, so one node per wavelength; $1$--$2$ is typical. Must be $> 0$, and no longer than the periodic mesh or the beam (Section~\ref{puff-avg-refuses}). Ignored when {\bf qAveraged} is .false. [1.0]
+Longitudinal field mesh spacing in reference resonant wavelengths, used in place of {\bf nodesPerLambdar} in the period-averaged mode ({\bf qAveraged} $=$ .true.), where the mesh holds an envelope and need not resolve the resonant wavelength. The envelope bandwidth it can represent is roughly $\pm 1/(2\times${\bf lambdarPerCell}$)$ of the resonant frequency. The default is one resonant wavelength per cell, so one node per wavelength; $1$--$2$ is typical. Must be $> 0$, and no longer than the periodic mesh, or the beam on a temporal mesh (Section~\ref{puff-avg-refuses}). Ignored when {\bf qAveraged} is .false. [1.0]
 
 {\bf avgHarmonics}
 

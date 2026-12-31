@@ -993,6 +993,14 @@ contains
     call chkAvgMesh(4.0_wp * lamr, [100.0_wp * lamr], rho, qOK)
     @assertTrue(qOK)
 
+!   A cell on paper that falls short by rounding is a cell; shorter by more is not
+
+    call chkAvgMesh((4.0_wp - 1.0e-12_wp) * lamr, [100.0_wp * lamr], rho, qOK)
+    @assertTrue(qOK)
+
+    call chkAvgMesh((4.0_wp - 1.0e-6_wp) * lamr, [100.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
 !   Temporal: every beam has to span a cell, and a short mesh is left for
 !   calcSamples to lengthen
 
@@ -1003,6 +1011,9 @@ contains
 
     call chkAvgMesh(100.0_wp * lamr, [50.0_wp * lamr, 3.0_wp * lamr], rho, qOK)
     @assertFalse(qOK)
+
+    call chkAvgMesh(100.0_wp * lamr, [(4.0_wp - 1.0e-12_wp) * lamr], rho, qOK)
+    @assertTrue(qOK)
 
 !   Beam lengths from a dist file are not in sLenBeam
 
@@ -1067,6 +1078,18 @@ contains
     n = 40_ip
     call resolveNodesPerLambdar(n, .false., qIgnored)
     @assertEqual(40_ip, n)
+    @assertFalse(qIgnored)
+
+!   Nonsense is passed on, not mistaken for unset
+
+    n = 0_ip
+    call resolveNodesPerLambdar(n, .false., qIgnored)
+    @assertEqual(0_ip, n)
+    @assertFalse(qIgnored)
+
+    n = -1_ip
+    call resolveNodesPerLambdar(n, .false., qIgnored)
+    @assertEqual(-1_ip, n)
     @assertFalse(qIgnored)
 
     n = 40_ip

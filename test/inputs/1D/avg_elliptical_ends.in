@@ -26,7 +26,6 @@
  q_noise                = .false.
  qUndEnds               = .true.
  sElectronThreshold     = 0.05
- nodesPerLambdar        = 17
  sFModelLengthZ2        = 4.0
  srho                   = 0.01
  sux                    = 0.5
