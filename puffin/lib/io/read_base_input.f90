@@ -51,8 +51,6 @@ contains
 !> @param[in] zfilename Name of the main input file passed to Puffin
 !> at runtime.
 !> @param[out] zDataFileName Base name of the sdds output files.
-!> @param[out] qSeparateFiles Turn on individual (rather than collective)
-!> MPI rank writing in the hdf5 output files.
 !> @param[out] qFormattedFiles Turn on ascii format files (in SDDS only)
 !> @param[out] qResume Whether reuming from a previous run
 !> @param[out] sZ0 Initial zbar
@@ -136,7 +134,6 @@ contains
 !> @param[out] qOK Error flag
 
 subroutine read_in(zfilename, &
-       qSeparateFiles, &
        qFormattedFiles, &
        qResume, &
        sZ0, &
@@ -195,7 +192,6 @@ subroutine read_in(zfilename, &
 
   CHARACTER(*),INTENT(IN) :: zfilename
 
-  LOGICAL,           INTENT(OUT)  :: qSeparateFiles
   LOGICAL,           INTENT(OUT)  :: qFormattedFiles
   LOGICAL,           INTENT(OUT)  :: qResume
   REAL(KIND=WP) ,    INTENT(OUT)  :: sZ0
@@ -290,6 +286,7 @@ subroutine read_in(zfilename, &
 
   real(kind=wp) :: Dfact, speout
   integer(kind=ip) :: iDumpNthSteps
+  logical :: qSeparateFiles  !< Deprecated: accepted from old input files, does nothing
 
 
 
@@ -555,6 +552,17 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
 
       print*, ""
       print*, "WARNING: Use of speout deprecated. It is kept only so your"
+      print*, "old input files will not break!! It will do nothing."
+      print*, ""
+
+    end if
+  end if
+
+  if (qSeparateFiles) then
+    if ((tProcInfo_G%qRoot) .and. (ioutInfo_G > 0)) then
+
+      print*, ""
+      print*, "WARNING: Use of qSeparateFiles deprecated. It is kept only so your"
       print*, "old input files will not break!! It will do nothing."
       print*, ""
 

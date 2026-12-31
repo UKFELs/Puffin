@@ -34,7 +34,7 @@ use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, nspinDX, nspinDY, sL
   iStep, start_step, sStep, sStepSize, nSteps, time1, time2, sRedistLen_G, iRedistStp_G, &
   totUndLineLength, iWriteNthSteps, iIntWriteNthSteps, cmd_call_G, zFileName_G, zBFile_G, &
   zSFile_G, ioutInfo_G, frecvs, fdispls, qElectronsEvolve_G, qFieldEvolve_G, &
-  qElectronFieldCoupling_G, qDiffraction_G, qFocussing_G, qFilter, qDump_G, qSeparateStepFiles_G, &
+  qElectronFieldCoupling_G, qDiffraction_G, qFocussing_G, qFilter, qDump_G, &
   qMod_G, qResume, qWrite, qOneD_G, qAveraged_G, qscaled_G, qInitWrLat_G, qDumpEnd_G
 
 implicit none (type, external)
@@ -697,7 +697,6 @@ subroutine PopulateOutputConfigFromGlobals(output)
     output%write_hdf5 = qhdf5_G
     output%write_sdds = qsdds_G
     output%output_info_level = ioutInfo_G
-    output%separate_step_files = qSeparateStepFiles_G
 
     ! Command call for reproducibility
     output%command_call = cmd_call_G
@@ -735,7 +734,6 @@ subroutine UpdateGlobalsFromOutputConfig(output)
     qhdf5_G = output%write_hdf5
     qsdds_G = output%write_sdds
     ioutInfo_G = output%output_info_level
-    qSeparateStepFiles_G = output%separate_step_files
 
     ! Command call for reproducibility
     cmd_call_G = output%command_call

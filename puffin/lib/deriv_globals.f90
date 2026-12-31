@@ -38,7 +38,6 @@ public :: ata_G, c, chic_disp, chic_slip, chic_zbar, cmd_call_G, dadz_w, delmz, 
            sFiltDamp, iDiffHalo, &
            qFixCharge_G, qFMesh_G, qFocussing_G, qhdf5_G, qInitWrLat_G, qMatchS_G, qMod_G, &
            qAveraged_G, qOneD_G, qResume, qResume_G, qRndEj_G, qRndFj_G, qscaled_G, qsdds_G, &
-           qSeparateStepFiles_G, &
            quad_fx, quad_fy, qUndEnds_G, qUseEmit_G, qWrite, s_chi_bar_G, s_Normalised_chi_G, &
            sBeta_G, seedend, sElGam_G, sElPX_G, sElPY_G, sElX_G, sElY_G, sElZ2_G, sfilt, &
            sFocusfactor_G, sFocusfactor_save_G, sKBeta_G, sKBetaX_G, sKBetaXSF_G, sKBetaY_G, &
@@ -445,8 +444,6 @@ integer(kind=ip) :: iAvgHarmonics_G(nAvgHarmMax_CG) = 0_ip
 logical   ::  qDump_G            ! Dump data in case of crash?
 
 logical   ::  qResume_G          ! Reading from previously crashed runs dump files? (REDUNDANT)
-
-logical   ::  qSeparateStepFiles_G  ! Make seperate sdds files for each phase space coordinate?
 
 
 logical   ::  qMod_G  ! Using undulator modules and chicanes?
