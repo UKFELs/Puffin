@@ -17,7 +17,8 @@ use IO, only: tErrorLog_G, log_error
 use puffin_constants, only: pi, iX_CG, iY_CG, iZ2_CG, iPX_CG, iPY_CG, iGam_CG, &
   iDiffraction_CG, iFocussing_CG, iOneD_CG, iResume_CG, nTransBoundNodes_CG
 use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, nSteps, &
-                   qAveraged_G, sLambdarPerCell_G, iInputType_G, iReadH5_G, iReadMASP_G, &
+                   qAveraged_G, sLambdarPerCell_G, iInputType_G, iGenHom_G, iReadH5_G, &
+                   iReadMASP_G, &
                    iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
                    qSmoothFilter, sperwaves_G, qOneD_G
 use puffin_mpiInfo, only: tProcInfo_G
@@ -31,7 +32,7 @@ use averaging, only: getAvgUndAmps, getAvgPolarisation, getAvgResonanceShift
 implicit none (type, external)
 private
 
-public :: checkparameters, chkAveraged, chkAvgLattice, getAvgBandGap, chkSmoothFilter, &
+public :: checkparameters, chkAveraged, chkAvgLattice, chkAvgMesh, getAvgBandGap, chkSmoothFilter, &
           noDiffFilterCutoff, chkTransBoundary, minTransNodes
 
 
@@ -659,6 +660,10 @@ end subroutine checkRndEjLens
 !> can hold roughly +/- 1/(2 lambdarPerCell) of the resonant frequency, so
 !> anything detuned by more than that is outside the band the run can carry.
 !> Every averaged run also gets a warning that the mode is experimental.
+!>
+!> nz2 is the mesh as calcSamples built it. The mesh asked for has already been
+!> through chkAvgMesh; this catches what is only known once it is built, since
+!> calcSamples lengthens a temporal mesh that is too short for the beam.
 
 subroutine chkAveraged(qResume, nz2, freqf, sSigE, mag, qOK, qOneD)
 
@@ -669,7 +674,7 @@ subroutine chkAveraged(qResume, nz2, freqf, sSigE, mag, qOK, qOneD)
   logical, intent(in), optional :: qOneD
 
   real(kind=wp) :: band, gap
-  integer(kind=ip) :: i, hMax
+  integer(kind=ip) :: i, hMax, nMin
   logical :: isOneD
 
   qOK = .true.
@@ -697,6 +702,28 @@ subroutine chkAveraged(qResume, nz2, freqf, sSigE, mag, qOK, qOneD)
     call log_error("lambdarPerCell must be > 0 in averaged mode.", tErrorLog_G)
     qOK = .false.
     return          ! band below is meaningless without it
+  end if
+
+!     A mesh with no room for an envelope: no cell at all, or, on a temporal
+!     mesh, one cell, whose two nodes are both ends of the mesh. One cell of a
+!     periodic mesh is a single periodic cycle, and is allowed.
+
+  nMin = 3_ip
+  if (fieldMesh == iPeriodic) nMin = 2_ip
+
+  if (nz2 < nMin) then
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a,i0,a)", " ERROR: the averaged-mode field mesh has ", nz2, &
+            " nodes in z2, and needs at least ", nMin, "."
+      print "(a,f0.4,a)", "   lambdarPerCell = ", sLambdarPerCell_G, &
+            " resonant wavelengths per cell is too"
+      print "(a)", "   coarse for this mesh length. Lower lambdarPerCell, or lengthen the mesh."
+    end if
+    call log_error("Averaged mode (qAveraged): too few field nodes in z2. A "// &
+                   "temporal mesh needs at least 3 and a periodic mesh at "// &
+                   "least 2. Lower lambdarPerCell, or lengthen the mesh.", &
+                   tErrorLog_G)
+    qOK = .false.
   end if
 
 !     Inputs the mode cannot represent
@@ -823,6 +850,95 @@ subroutine chkAveraged(qResume, nz2, freqf, sSigE, mag, qOK, qOneD)
   end if
 
 end subroutine chkAveraged
+
+
+!> Averaged mode: reject a z2 mesh whose cells are longer than what they have
+!> to hold. Runs before calcSamples, on the lengths asked for, because
+!> calcSamples rounds a periodic mesh to a whole number of cells: one shorter
+!> than half a cell is left with no cells, and one between half a cell and a
+!> cell is stretched to a cell, so 3 waves at lambdarPerCell = 4 would run as 4.
+!>
+!>  - Periodic mesh: at least one cell long. The length asked for is sperwaves,
+!>    or sFModelLengthZ2 if that is not set, as in calcSamples. The beam fills
+!>    the mesh, so its own length is not checked.
+!>  - Temporal mesh: each simple beam at least one cell long. A shorter one has
+!>    no slowly varying envelope on that mesh. The mesh length is not checked
+!>    here, as calcSamples lengthens it to fit the beam; chkAveraged checks the
+!>    result. Beams read from dist files are described there, not by sLenBeam.
+!>
+!> @param[in] sLenMesh sFModelLengthZ2, scaled
+!> @param[in] sLenBeam Length of each beam in z2, scaled
+!> @param[in] rho FEL parameter
+!> @param[out] qOK False if the mesh is rejected
+
+subroutine chkAvgMesh(sLenMesh, sLenBeam, rho, qOK)
+
+  real(kind=wp), intent(in) :: sLenMesh, sLenBeam(:), rho
+  logical, intent(out) :: qOK
+
+! Lengths equal to a cell on paper can fall short of it by rounding
+
+  real(kind=wp), parameter :: tol = 1.0e-9_wp
+
+  real(kind=wp) :: lamr, waves
+  integer(kind=ip) :: i
+
+  qOK = .true.
+  if (.not. qAveraged_G) return
+
+  if (sLambdarPerCell_G <= 0.0_wp) then
+    if (tProcInfo_G%qRoot) print "(a,f0.4,a)", " ERROR: lambdarPerCell = ", &
+      sLambdarPerCell_G, ", and must be > 0 in averaged mode (qAveraged)."
+    call log_error("lambdarPerCell must be > 0 in averaged mode.", tErrorLog_G)
+    qOK = .false.
+    return
+  end if
+
+  lamr = 4.0_wp * pi * rho
+
+  if (fieldMesh == iPeriodic) then
+
+    waves = sperwaves_G
+    if (waves < 0.0_wp) waves = sLenMesh / lamr
+
+    if (waves < sLambdarPerCell_G * (1.0_wp - tol)) then
+      if (tProcInfo_G%qRoot) then
+        print "(a)", " ERROR: the periodic field mesh is shorter than one averaged-mode cell:"
+        print "(a,f0.4,a,f0.4,a)", "   it is ", waves, &
+              " resonant wavelengths long, and lambdarPerCell = ", &
+              sLambdarPerCell_G, "."
+        print "(a)", "   Lower lambdarPerCell, or raise sperwaves (or sFModelLengthZ2)."
+      end if
+      call log_error("Averaged mode (qAveraged): the periodic field mesh is "// &
+                     "shorter than one z2 cell. Lower lambdarPerCell, or raise "// &
+                     "sperwaves (or sFModelLengthZ2).", tErrorLog_G)
+      qOK = .false.
+    end if
+
+  else if (iInputType_G == iGenHom_G) then
+
+    do i = 1, size(sLenBeam)
+
+      waves = sLenBeam(i) / lamr
+      if (waves >= sLambdarPerCell_G * (1.0_wp - tol)) cycle
+
+      if (tProcInfo_G%qRoot) then
+        print "(a,i0,a)", " ERROR: beam ", i, " is shorter than one averaged-mode field cell:"
+        print "(a,f0.4,a,f0.4,a)", "   it is ", waves, &
+              " resonant wavelengths long, and lambdarPerCell = ", &
+              sLambdarPerCell_G, "."
+        print "(a)", "   Lower lambdarPerCell, or use the unaveraged solver for a beam this short."
+      end if
+      call log_error("Averaged mode (qAveraged): a beam is shorter than one z2 "// &
+                     "field cell. Lower lambdarPerCell, or use the unaveraged "// &
+                     "solver.", tErrorLog_G)
+      qOK = .false.
+
+    end do
+
+  end if
+
+end subroutine chkAvgMesh
 
 
 !> The smallest spacing, in harmonic number, between the bands averaged mode

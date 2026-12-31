@@ -807,10 +807,11 @@ contains
 
     use Globals, only: qAveraged_G, sLambdarPerCell_G, iInputType_G, iGenHom_G, &
                        iReadH5_G, iReadMASP_G, iFieldSeedType_G, iSimpleSeed_G, &
-                       iReadH5Field_G, iAvgHarmonics_G
+                       iReadH5Field_G, iAvgHarmonics_G, fieldMesh, iPeriodic
     use checks, only: chkAveraged
 
     real(kind=wp) :: freqf(1), sSigE(1, 6), mag(1)
+    integer(kind=ip) :: meshWas
     logical :: qOK
 
     freqf = 1.0_wp
@@ -833,11 +834,14 @@ contains
     call chkAveraged(.true., 64_ip, freqf, sSigE, mag, qOK)
     @assertFalse(qOK)
 
-!   A tiny z2 mesh only warns - it is the one way to model a single periodic
-!   cycle, and on few enough ranks it runs.
+!   A tiny periodic z2 mesh is at most warned about - it is the one way to
+!   model a single periodic cycle, and on few enough ranks it runs.
 
+    meshWas = fieldMesh
+    fieldMesh = iPeriodic
     call chkAveraged(.false., 2_ip, freqf, sSigE, mag, qOK)
     @assertTrue(qOK)
+    fieldMesh = meshWas
 
     iFieldSeedType_G = iReadH5Field_G
     call chkAveraged(.false., 64_ip, freqf, sSigE, mag, qOK)
@@ -882,6 +886,264 @@ contains
     sLambdarPerCell_G = 1.0_wp
 
   end subroutine testAveragedGuards
+
+
+  !> The fewest z2 nodes averaged mode accepts: 3 on a temporal mesh, whose
+  !! first and last nodes are its ends, and 2 on a periodic one, a single
+  !! cycle.  Unaveraged runs are not held to it.
+  @test
+  subroutine testAveragedMinNodes()
+
+    use Globals, only: qAveraged_G, sLambdarPerCell_G, iInputType_G, iGenHom_G, &
+                       iFieldSeedType_G, iSimpleSeed_G, iAvgHarmonics_G, &
+                       fieldMesh, iPeriodic, iTemporal
+    use checks, only: chkAveraged
+
+    real(kind=wp) :: freqf(1), sSigE(1, 6), mag(1)
+    integer(kind=ip) :: meshWas, n
+    logical :: qOK
+
+    freqf = 1.0_wp
+    sSigE = 0.0_wp
+    mag = 0.0_wp
+    meshWas = fieldMesh
+
+    iAvgHarmonics_G = 0_ip
+    qAveraged_G = .true.
+    sLambdarPerCell_G = 1.0_wp
+    iInputType_G = iGenHom_G
+    iFieldSeedType_G = iSimpleSeed_G
+
+    do n = 0_ip, 4_ip
+
+      fieldMesh = iTemporal
+      call chkAveraged(.false., n, freqf, sSigE, mag, qOK)
+      @assertEqual(n >= 3_ip, qOK)
+
+      fieldMesh = iPeriodic
+      call chkAveraged(.false., n, freqf, sSigE, mag, qOK)
+      @assertEqual(n >= 2_ip, qOK)
+
+    end do
+
+    qAveraged_G = .false.
+    fieldMesh = iTemporal
+    call chkAveraged(.false., 1_ip, freqf, sSigE, mag, qOK)
+    @assertTrue(qOK)
+
+    fieldMesh = meshWas
+
+  end subroutine testAveragedMinNodes
+
+
+  !> The z2 mesh asked for, before calcSamples rounds it: a periodic mesh or
+  !! a simple beam shorter than one cell is rejected, and one of exactly a cell
+  !! is not.  Lengths are given in cells of the mesh through lamr = 4 pi rho.
+  @test
+  subroutine testAvgMeshRequest()
+
+    use Globals, only: qAveraged_G, sLambdarPerCell_G, sperwaves_G, iInputType_G, &
+                       iGenHom_G, iReadDist_G, fieldMesh, iPeriodic, iTemporal
+    use checks, only: chkAvgMesh
+
+    real(kind=wp), parameter :: rho = 0.01_wp
+    real(kind=wp) :: lamr, wavesWas
+    integer(kind=ip) :: meshWas, typeWas
+    logical :: qOK
+
+    lamr = 4.0_wp * pi * rho
+    meshWas = fieldMesh
+    wavesWas = sperwaves_G
+    typeWas = iInputType_G
+
+    qAveraged_G = .true.
+    iInputType_G = iGenHom_G
+    sLambdarPerCell_G = 4.0_wp
+
+!   Periodic, length from sperwaves: sFModelLengthZ2 is not looked at, and nor
+!   is the beam, which is made to fill the mesh
+
+    fieldMesh = iPeriodic
+
+    sperwaves_G = 1.0_wp        ! would round to no cells
+    call chkAvgMesh(100.0_wp * lamr, [100.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+    sperwaves_G = 3.0_wp        ! would be stretched to 4 waves
+    call chkAvgMesh(100.0_wp * lamr, [100.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+    sperwaves_G = 0.0_wp
+    call chkAvgMesh(100.0_wp * lamr, [100.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+    sperwaves_G = 4.0_wp        ! a single periodic cell
+    call chkAvgMesh(lamr, [lamr], rho, qOK)
+    @assertTrue(qOK)
+
+!   Periodic, sperwaves not set: length from sFModelLengthZ2
+
+    sperwaves_G = -1.0_wp
+    call chkAvgMesh(3.0_wp * lamr, [100.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+    call chkAvgMesh(0.0_wp, [100.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+    call chkAvgMesh(4.0_wp * lamr, [100.0_wp * lamr], rho, qOK)
+    @assertTrue(qOK)
+
+!   Temporal: every beam has to span a cell, and a short mesh is left for
+!   calcSamples to lengthen
+
+    fieldMesh = iTemporal
+
+    call chkAvgMesh(lamr, [4.0_wp * lamr, 50.0_wp * lamr], rho, qOK)
+    @assertTrue(qOK)
+
+    call chkAvgMesh(100.0_wp * lamr, [50.0_wp * lamr, 3.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+!   Beam lengths from a dist file are not in sLenBeam
+
+    iInputType_G = iReadDist_G
+    call chkAvgMesh(100.0_wp * lamr, [0.0_wp], rho, qOK)
+    @assertTrue(qOK)
+    iInputType_G = iGenHom_G
+
+!   The default, a cell per wavelength, takes the same short beam
+
+    sLambdarPerCell_G = 1.0_wp
+    call chkAvgMesh(100.0_wp * lamr, [3.0_wp * lamr], rho, qOK)
+    @assertTrue(qOK)
+
+!   lambdarPerCell itself
+
+    sLambdarPerCell_G = 0.0_wp
+    call chkAvgMesh(100.0_wp * lamr, [50.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+    sLambdarPerCell_G = -1.0_wp
+    call chkAvgMesh(100.0_wp * lamr, [50.0_wp * lamr], rho, qOK)
+    @assertFalse(qOK)
+
+!   None of it applies when the mode is off
+
+    qAveraged_G = .false.
+    fieldMesh = iPeriodic
+    sperwaves_G = 0.0_wp
+    call chkAvgMesh(0.0_wp, [0.0_wp], rho, qOK)
+    @assertTrue(qOK)
+
+    sLambdarPerCell_G = 1.0_wp
+    fieldMesh = meshWas
+    sperwaves_G = wavesWas
+    iInputType_G = typeWas
+
+  end subroutine testAvgMeshRequest
+
+
+  !> nodesPerLambdar: 17 unless set, in both modes, and a set value always
+  !! kept.  Averaged mode ignores it, and has to say so whenever it is set,
+  !! to 17 included, and only then.
+  @test
+  subroutine testNodesPerLambdarDefault()
+
+    use Read_data, only: resolveNodesPerLambdar, nodesPerLambdarUnset
+
+    integer(kind=ip) :: n
+    logical :: qIgnored
+
+    n = nodesPerLambdarUnset
+    call resolveNodesPerLambdar(n, .false., qIgnored)
+    @assertEqual(17_ip, n)
+    @assertFalse(qIgnored)
+
+    n = nodesPerLambdarUnset
+    call resolveNodesPerLambdar(n, .true., qIgnored)
+    @assertEqual(17_ip, n)
+    @assertFalse(qIgnored)
+
+    n = 40_ip
+    call resolveNodesPerLambdar(n, .false., qIgnored)
+    @assertEqual(40_ip, n)
+    @assertFalse(qIgnored)
+
+    n = 40_ip
+    call resolveNodesPerLambdar(n, .true., qIgnored)
+    @assertEqual(40_ip, n)
+    @assertTrue(qIgnored)
+
+    n = 17_ip
+    call resolveNodesPerLambdar(n, .true., qIgnored)
+    @assertEqual(17_ip, n)
+    @assertTrue(qIgnored)
+
+  end subroutine testNodesPerLambdarDefault
+
+
+  !> The mesh averaged mode gets from its inputs alone: with the default
+  !! lambdarPerCell of 1, one node per resonant wavelength plus the end node,
+  !! whatever nodesPerLambdar is.  Unaveraged, nodesPerLambdar - 1 cells per
+  !! wavelength as ever.
+  @test
+  subroutine testAveragedMeshNodes()
+
+    use Globals, only: qAveraged_G, sLambdarPerCell_G, sperwaves_G, iInputType_G, &
+                       iGenHom_G, fieldMesh, iPeriodic, iAvgHarmonics_G
+    use setupcalcs, only: calcSamples
+
+    @assertEqual(9_ip, nodesFor(.true., 1.0_wp, 17_ip))
+    @assertEqual(9_ip, nodesFor(.true., 1.0_wp, 40_ip))
+    @assertEqual(5_ip, nodesFor(.true., 2.0_wp, 17_ip))
+    @assertEqual(129_ip, nodesFor(.false., 1.0_wp, 17_ip))
+    @assertEqual(129_ip, nodesFor(.false., 2.0_wp, 17_ip))
+
+  contains
+
+    !> z2 nodes on a periodic mesh of 8 resonant wavelengths
+    integer(kind=ip) function nodesFor(qAvg, cell, nPerLam)
+      logical, intent(in) :: qAvg
+      real(kind=wp), intent(in) :: cell
+      integer(kind=ip), intent(in) :: nPerLam
+
+      type(tFELFrame) :: frame
+      real(kind=wp) :: lenMesh(3), lenElm(3), gam(1), sig(1, 6), lenBeam(1, 6), step, wavesWas
+      integer(kind=ip) :: nodes(3), nElec(1, 6), nMP(1), nSteps, meshWas, typeWas
+
+      meshWas = fieldMesh
+      wavesWas = sperwaves_G
+      typeWas = iInputType_G
+
+      frame%rho = 1.0_wp / 128.0_wp
+      qAveraged_G = qAvg
+      sLambdarPerCell_G = cell
+      iAvgHarmonics_G = 0_ip
+      fieldMesh = iPeriodic
+      sperwaves_G = 8.0_wp
+      iInputType_G = iGenHom_G
+
+      lenMesh = 1.0_wp
+      nodes = 1_ip
+      gam = 1.0_wp
+      sig = 1.0_wp
+      lenBeam = 1.0_wp
+      nElec = 1_ip
+      nMP = 8_ip
+
+      call calcSamples(lenMesh, nodes, lenElm, step, 4_ip, nSteps, 1_ip, nPerLam, &
+                       gam, sig, lenBeam, nElec, nMP, .true., frame)
+      nodesFor = nodes(3)
+
+      qAveraged_G = .false.
+      sLambdarPerCell_G = 1.0_wp
+      fieldMesh = meshWas
+      sperwaves_G = wavesWas
+      iInputType_G = typeWas
+
+    end function nodesFor
+
+  end subroutine testAveragedMeshNodes
 
 
   !> avgHarmonics: distinct harmonics of 2 or more (odd only in 1D, odd or

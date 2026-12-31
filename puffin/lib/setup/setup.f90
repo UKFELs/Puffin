@@ -30,7 +30,7 @@ module Setup
    use averaging, only: getAvgBands
    use Read_data, only: read_in, filenamenoextension, initializeprocessors, &
      readh5fieldfilesingledump
-   use checks, only: checkparameters, chkAvgLattice, chkSmoothFilter
+   use checks, only: checkparameters, chkAvgLattice, chkAvgMesh, chkSmoothFilter
    use ParaField, only: getlocalfieldindices, pupd8
    use write_adapter, only: writeim
    use avwrite, only: initPowerCalc
@@ -208,6 +208,12 @@ contains
       sA0_Re = sqrt(2.0_wp*sA0_Re)
       sA0_Im = sqrt(2.0_wp*sA0_Im)  ! Convert intensity to peak field magnitude
 
+
+!     Averaged mode: check the z2 mesh asked for while it is still what was
+!     asked for - calcSamples rounds a periodic mesh to whole cells.
+
+      call chkAvgMesh(sFieldModelLength(iZ2_CG), sLenEPulse(:,iZ2_CG), ctx%frame%rho, qOKL)
+      if (.not. qOKL) goto 1000
 
       call calcSamples(sFieldModelLength, iNodes, sLengthofElm, &
          sStepSize, stepsPerPeriod, nSteps, &

@@ -910,13 +910,17 @@ In a tapered undulator the trapped electrons are decelerated to stay resonant wi
 
 \label{puff-avg-refuses}
 
-Averaged mode is checked at setup and stops on the inputs it cannot represent, rather than running on them and being quietly wrong. Everything below is enforced in {\tt chkAveraged} and {\tt chkAvgLattice} ({\tt puffin/lib/setup/checks.f90}) and asserted in {\tt test/testAveraging.pf}.
+Averaged mode is checked at setup and stops on the inputs it cannot represent, rather than running on them and being quietly wrong. Everything below is enforced in {\tt chkAvgMesh}, {\tt chkAveraged} and {\tt chkAvgLattice} ({\tt puffin/lib/setup/checks.f90}) and asserted in {\tt test/testAveraging.pf}.
 
 Rejected outright:
 
 \begin{itemize}
 
 \item {\bf lambdarPerCell $\le 0$.}
+
+\item {\bf A field mesh too coarse for its length.} A periodic mesh must be at least one cell long, that is {\bf sperwaves} (or {\bf sFModelLengthZ2} in resonant wavelengths) $\ge$ {\bf lambdarPerCell}; one cell, two nodes, is a single periodic cycle and is allowed. A temporal mesh must have at least three nodes in $\bar{z}_2$, counted after Puffin has lengthened it to fit the beam. The length asked for is checked by {\tt chkAvgMesh}, before it is rounded to a whole number of cells, and the node count by {\tt chkAveraged}.
+
+\item {\bf A beam shorter than one cell} on a temporal mesh, for {\it simple} beams: it has no slowly varying envelope on that mesh. Also in {\tt chkAvgMesh}.
 
 \item {\bf Resuming from a dump} ({\bf qResume}). A dump written by the unaveraged solver holds a field that resolves the carrier and a $\bar{p}_\bot$ that still contains the quiver; read back in averaged mode those become an envelope and a slow momentum, silently. Nothing in the dump currently records which mode wrote it, so the two cannot be told apart and both are refused - including resuming an averaged run from its own averaged dump, which would itself be valid.
 
@@ -933,6 +937,8 @@ Rejected outright:
 Warned about, but allowed to run:
 
 \begin{itemize}
+
+\item {\bf nodesPerLambdar set in the input file.} It has no effect in averaged mode, whatever its value; {\bf lambdarPerCell} sets the mesh. The warning is given as the input file is read, by {\tt resolveNodesPerLambdar} ({\tt puffin/lib/io/read\_base\_input.f90}).
 
 \item {\bf A beam energy oscillation} ({\bf mag}) {\bf or energy spread wider than the band.} The resonant wavelength goes as $1/\gamma^2$, so a relative energy offset $\epsilon$ detunes the radiation by $2\epsilon$; beyond the band, part of the beam is outside the single carrier the mode carries. A two-colour case needs more than one carrier and is better run unaveraged. With harmonic bands the same warning is given when $2h\epsilon$ leaves the band at the highest harmonic $h$ (Section~\ref{puff-avg-harm}).
 
@@ -1154,11 +1160,11 @@ Length of the periodic mesh, expressed as the number of reference resonant wavel
 
 {\bf nodesPerLambdar}
 
-Number of nodes in the field mesh to use in the longitudinal dimension per reference resonant wavelength. The reference resonant wavelength is defined from the reference energy {\bf sgamma\_r}, the undulator period {\bf lambda\_w} and the base or reference undulator parameter {\bf saw} in the usual way. Ignored in the period-averaged mode ({\bf qAveraged}), which uses {\bf lambdarPerCell} instead. [17]
+Number of nodes in the field mesh to use in the longitudinal dimension per reference resonant wavelength. The reference resonant wavelength is defined from the reference energy {\bf sgamma\_r}, the undulator period {\bf lambda\_w} and the base or reference undulator parameter {\bf saw} in the usual way. Ignored in the period-averaged mode ({\bf qAveraged}), which uses {\bf lambdarPerCell} instead and warns if {\bf nodesPerLambdar} is set. [17]
 
 {\bf lambdarPerCell}
 
-Longitudinal field mesh spacing in reference resonant wavelengths, used in place of {\bf nodesPerLambdar} in the period-averaged mode ({\bf qAveraged} $=$ .true.), where the mesh holds an envelope and need not resolve the resonant wavelength. The envelope bandwidth it can represent is roughly $\pm 1/(2\times${\bf lambdarPerCell}$)$ of the resonant frequency. Values of $1$--$2$ are typical. Ignored when {\bf qAveraged} is .false. [1.0]
+Longitudinal field mesh spacing in reference resonant wavelengths, used in place of {\bf nodesPerLambdar} in the period-averaged mode ({\bf qAveraged} $=$ .true.), where the mesh holds an envelope and need not resolve the resonant wavelength. The envelope bandwidth it can represent is roughly $\pm 1/(2\times${\bf lambdarPerCell}$)$ of the resonant frequency. The default is one resonant wavelength per cell, so one node per wavelength; $1$--$2$ is typical. Must be $> 0$, and no longer than the periodic mesh or the beam (Section~\ref{puff-avg-refuses}). Ignored when {\bf qAveraged} is .false. [1.0]
 
 {\bf avgHarmonics}
 
