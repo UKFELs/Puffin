@@ -63,6 +63,7 @@ contains
     print *, 'Testing Puffin simulation completion...'
 
     call puffin_main(test_file_1, qOK)
+    @AssertTrue(qOK)
 
     ! Verify successful execution
     ! Indices below are output file indices, not steps. The counter advances

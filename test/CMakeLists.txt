@@ -385,7 +385,8 @@ endif()
 
 # A run that cannot keep its electrons inside the parallel field has to stop,
 # and must exit non-zero when it does (UKFELs/Puffin#128). This one runs the
-# puffin executable itself, since the exit status is what is being checked.
+# puffin executable itself, since the exit status is what is being checked;
+# puffin_e2e_tests_failed_run checks what puffin_main itself returns.
 configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/inputs/f1main_no_redist_len.in"
   "${CMAKE_CURRENT_BINARY_DIR}/inputs/f1main_no_redist_len.in"
@@ -402,6 +403,18 @@ add_test(NAME puffin_failed_run_exit_status
           -P "${CMAKE_CURRENT_SOURCE_DIR}/checkFailedRun.cmake"
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
+
+if (ENABLE_PARALLEL)
+  add_pfunit_ctest (puffin_e2e_tests_failed_run
+    TEST_SOURCES testMPIFailedRun.pf
+    LINK_LIBRARIES puffin_mpi
+    MAX_PES 2
+  )
+
+  # Same deck, so the same output files: not at the same time under ctest -j
+  set_tests_properties(puffin_failed_run_exit_status puffin_e2e_tests_failed_run
+    PROPERTIES RESOURCE_LOCK f1main_no_redist_len)
+endif()
 
 
 # Slow full-lattice 3D test — gated by CMake option, not run by default

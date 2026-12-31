@@ -76,7 +76,13 @@ contains
                print*, "Simulating undulator module", ctx%lattice%current_und_index
             end if
 
-            call UndSection(iL, sZ, ctx)
+            call UndSection(iL, sZ, ctx, qOKL)
+
+            if (.not. qOKL) then
+               call cleanup(sZ)
+               close(UNIT=137,STATUS="KEEP")
+               goto 1000
+            end if
 
          else if (iElmType(iL) == iQuad) then
 

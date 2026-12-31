@@ -27,7 +27,8 @@ use AdapterGlobals, only: PopulateIntegrationStateFromGlobals, UpdateGlobalsFrom
   PopulateUndulatorFromGlobals, UpdateGlobalsFromUndulator
 use Globals, only: qResume_G
 use ParallelSetUp, only: Get_time
-use mpi, only: mpi_barrier, mpi_finalize
+use IO, only: tErrorLog_G, log_error
+use mpi, only: mpi_barrier
 
 
 implicit none (type, external)
@@ -40,7 +41,7 @@ public :: undsection
 contains
 
 
-  subroutine UndSection(iM, sZ, ctx)
+  subroutine UndSection(iM, sZ, ctx, qOK)
 
 ! -----------------------------------------------------------------------
 ! Remaining globals used in UndSection that CANNOT be removed yet.
@@ -60,10 +61,12 @@ contains
 ! iM   - Which lattice module is this?
 ! sZ   - zbar position through the machine
 ! ctx  - simulation context owned by puffin_main
+! qOK  - .false. if the module could not be completed; the run must then stop
 
     integer(kind=ip), intent(in) :: iM
     real(kind=wp), intent(inout) :: sZ
     type(tSimulationContext), intent(inout) :: ctx
+    logical, intent(out) :: qOK
 
 
 ! Local args
@@ -84,6 +87,8 @@ contains
 !   means calls such as upd8a never pass a subobject of ctx alongside ctx.
 
     type(tRK4Workspace) :: work
+
+  qOK = .false.
 
   call Get_time(locTimeSt)
 
@@ -394,12 +399,11 @@ end if
 
     if (tProcInfo_G%qRoot) print*, "Tried rearranging 3 times..."
     if (tProcInfo_G%qRoot) print*, "...didnt work, so stopping..."
-    call mpi_finalize(error)
-
-!     The output is truncated, so exit non-zero: this must not look like a
-!     successful run to a batch scheduler or script.
-
-    error stop 1
+    call log_error("Electrons overran the parallel field buffer, and " // &
+                   "redistributing did not make room - try a larger sRedistLen", &
+                   tErrorLog_G)
+    qOK = .false.
+    return
 
   end if
 
@@ -418,6 +422,8 @@ end if
 
   call UpdateGlobalsFromIntegrationState(ctx%integration)
   call UpdateGlobalsFromUndulator(ctx%und)
+
+  qOK = .true.
 
 contains
 
