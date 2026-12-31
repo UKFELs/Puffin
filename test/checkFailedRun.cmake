@@ -6,6 +6,7 @@
 #   cmake -DCMD=<command, |-separated> -DEXPECT=<text> -P checkFailedRun.cmake
 
 string(REPLACE "|" ";" CMD "${CMD}")
+list(REMOVE_ITEM CMD "")   # left by an empty MPIEXEC_PREFLAGS
 execute_process(COMMAND ${CMD}
   RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE out)
 

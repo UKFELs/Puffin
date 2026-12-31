@@ -19,9 +19,19 @@ contains
   subroutine testFailedRunReturnsNotOK(this)
 
     class(MpiTestMethod), intent(inout) :: this
-    character(len=1024_IP) :: deck = 'inputs/f1main_no_redist_len.in'
+    character(len=*), parameter :: base = 'inputs/f1main_no_redist_len'
+    character(len=1024_IP) :: deck = base // '.in'
     logical :: qOK, qFinalized, qExists
     integer :: error
+
+    ! puffin_failed_run_exit_status runs the same deck, so clear the dumps that
+    ! are looked for below: they have to be this run's.
+
+    if (this%getProcessRank() == 0) then
+      call deleteFile(base // '_electrons_0.h5')
+      call deleteFile(base // '_electrons_2.h5')
+    end if
+    call MPI_Barrier(MPI_COMM_WORLD, error)
 
     call puffin_main(deck, qOK)
     @AssertFalse(qOK)
@@ -32,12 +42,23 @@ contains
     ! The initial dump shows that the run started, rather than the deck being
     ! rejected at setup; the end-of-run dump must not have been written.
 
-    inquire(file='inputs/f1main_no_redist_len_electrons_0.h5', exist=qExists)
+    inquire(file=base // '_electrons_0.h5', exist=qExists)
     @AssertTrue(qExists)
 
-    inquire(file='inputs/f1main_no_redist_len_electrons_2.h5', exist=qExists)
+    inquire(file=base // '_electrons_2.h5', exist=qExists)
     @AssertFalse(qExists)
 
   end subroutine testFailedRunReturnsNotOK
+
+
+  subroutine deleteFile(fname)
+
+    character(len=*), intent(in) :: fname
+    integer :: iunit, ios
+
+    open(newunit=iunit, file=fname, status='old', iostat=ios)
+    if (ios == 0) close(iunit, status='delete')
+
+  end subroutine deleteFile
 
 end module testMPIFailedRun

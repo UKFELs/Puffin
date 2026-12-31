@@ -395,7 +395,8 @@ configure_file(
 
 set(PUFFIN_FAIL_CMD "$<TARGET_FILE:puffin>|inputs/f1main_no_redist_len.in")
 if (ENABLE_PARALLEL)
-  set(PUFFIN_FAIL_CMD "${MPIEXEC_EXECUTABLE}|${MPIEXEC_NUMPROC_FLAG}|2|${PUFFIN_FAIL_CMD}")
+  string(REPLACE ";" "|" PUFFIN_FAIL_CMD
+    "${MPIEXEC_EXECUTABLE};${MPIEXEC_PREFLAGS};${MPIEXEC_NUMPROC_FLAG};2;${PUFFIN_FAIL_CMD}")
 endif()
 
 add_test(NAME puffin_failed_run_exit_status
