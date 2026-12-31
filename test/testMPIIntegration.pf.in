@@ -4,11 +4,13 @@
 !!
 !! Configured by test/CMakeLists.txt into one test file per deck, all held to
 !! the same f1main reference: f1main itself, which never redistributes the
-!! parallel field during the run, and two that differ only in their parallel
+!! parallel field during the run, and three that differ only in their parallel
 !! tuning and so must give the same answer. f1main_short_redist starts with
 !! too short a z2 buffer (UKFELs/Puffin#128), and f1main_every_redist
 !! redistributes after every step, which used to move the field by 1.6e-7 and
-!! the electrons by 3.2e-6 on two ranks (UKFELs/Puffin#189).
+!! the electrons by 3.2e-6 on two ranks (UKFELs/Puffin#189). f1main_long_redist
+!! has so long a buffer that it is clamped at the end of the mesh, which used to
+!! crash, and is run on one rank as well as two (UKFELs/Puffin#196).
 
 module @F1_MODULE@
 

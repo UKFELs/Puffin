@@ -1,0 +1,36 @@
+!
+! pol_helical_ends.in with a z2 buffer (sRedistLen = 22) that ends 80 nodes
+! short of the end of the mesh when the field is first laid out, but is
+! clamped there at the start of the undulator, which lays it out for twice
+! that length. The section of field behind the active region then disappears,
+! and the power used to be zeroed over those 80 nodes (UKFELs/Puffin#196).
+! iRedistStp is longer than the run, so that no later redistribution brings
+! the section back before the final dump. The seed is flat to the end of the
+! mesh, so there is power there to lose. Must reproduce the pol_helical_ends
+! reference.
+
+&MDATA
+ qOneD                  = .true.
+ beam_file              = 'inputs/beam_file.in'
+ seed_file              = 'inputs/1D/pol_seed_circ.in'
+ q_noise                = .false.
+ qUndEnds               = .true.
+ sElectronThreshold     = 0.05
+ nodesPerLambdar        = 17
+ sFModelLengthZ2        = 4.0
+ srho                   = 0.01
+ sux                    = 1.0
+ suy                    = 1.0
+ saw                    = 1.0
+ sgamma_r               = 100.0
+ lambda_w               = 0.04
+ zundType               = 'helical'
+ taper                  = 0.0
+ lattFile               = ''
+ stepsPerPeriod         = 30
+ nPeriods               = 6
+ iWriteNthSteps         = 100000
+ iWriteIntNthSteps      = 100000
+ sRedistLen             = 22.0
+ iRedistStp             = 1000
+ /

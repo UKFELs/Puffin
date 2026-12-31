@@ -132,11 +132,14 @@ if that matters. CMake says so at configure time.
 
 - `puffin_basic_tests` - the same unit tests as the parallel build, all 28 of
   them, including the period-averaged mode's `testAveraging.pf`.
-- `puffin_e2e_tests_serial` - `test/testSerialIntegration.pf`, which runs the
+- `puffin_e2e_tests_serial` - `test/testSerialIntegration.pf.in`, which runs the
   full 1D `f1main` deck in-process and checks it against the same golden files
   the parallel integration test uses. Those references were captured from a
   two-rank run, so agreeing with them to 1e-10 is the statement that matters:
   turning MPI off does not change the physics.
+- `puffin_e2e_tests_serial_long_redist` and `puffin_e2e_tests_serial_lose_back` -
+  the same test on two decks whose z2 buffer reaches the end of the mesh, from
+  the start and from the undulator on (UKFELs/Puffin#196).
 
 The `puffin_e2e_tests*` suites are declared `@mpitest(npes=[2])` and so are
 built only for a parallel configure, as are the opt-in slow and big tiers.

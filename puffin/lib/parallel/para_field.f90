@@ -2349,6 +2349,8 @@ contains
           field%tlelen4arr = 1
           field%ees = 0
           field%eee = 0
+          field%ees_GGG = 0
+          field%eee_GGG = 0
 
         else if (ebz2_MG < nz2_G + 1) then
 

@@ -9,23 +9,31 @@
 !! in puffin/lib/backends/serial stand in for MPI, FFTW3-MPI and parallel
 !! HDF5 with one-rank semantics, and this is what holds them to that.
 !!
+!! Configured by test/CMakeLists.txt into one test file per deck. Besides
+!! f1main there are two whose z2 buffer reaches the end of the mesh, from the
+!! start (f1main_long_redist) and from the undulator on (pol_helical_lose_back):
+!! the first used to crash and the second to lose power
+!! (UKFELs/Puffin#196). This copy runs @SER_CASE@ against the @SER_GOLDEN@
+!! golden.
+!!
 !! Only built when ENABLE_PARALLEL is OFF - see test/CMakeLists.txt. The
 !! parallel suites cannot stand in for it, because they are declared
 !! @mpitest and so never exercise the serial backend at all.
 
-module testSerialIntegration
+module @SER_MODULE@
 
   use pFUnit
   use puffin_kinds
   use puffin_mod, only: puffin_main
   use H5in, only: getMacroparticleCount, readH5BeamDataOntoRootProcess, &
-                  readH5FieldDataOntoRootProcess, getNZ2, getWriteStep
+                  readH5FieldDataOntoRootProcess, getNZ2, getWriteStep, &
+                  readH5Dataset1DOntoRootProcess
   use globals
   use puffin_mpiInfo, only: tProcInfo_G
   implicit none
 
-  character(len=1024_IP) :: test_file_1 = 'inputs/f1main.in'
-  character(len=1024_ip) :: output_file_base = 'inputs/f1main'
+  character(len=1024_IP) :: test_file_1 = 'inputs/@SER_CASE@.in'
+  character(len=1024_ip) :: output_file_base = 'inputs/@SER_CASE@'
 
 contains
 
@@ -56,14 +64,15 @@ contains
     integer(kind=ip) :: nZ2nodes
     real(kind=WP), allocatable :: rfield(:), ifield(:)
     real(kind=WP) :: expected_rfield(511), expected_ifield(511)
+    real(kind=WP) :: power(511), expected_power(511)
 
-    ! f1main.in runs a single undulator module of nPeriods=1 at
-    ! stepsPerPeriod=30, so the run finishes on step 30.
-    integer(kind=ip), parameter :: nStepsFinal = 30_ip
+    ! Each deck is a single undulator module at stepsPerPeriod=30.
+    integer(kind=ip), parameter :: nStepsFinal = @SER_NSTEPS@_ip
 
     print *, 'Testing serial Puffin simulation completion...'
 
     call puffin_main(test_file_1, qOK)
+    @AssertTrue(qOK)
 
     ! A serial build is a single rank, and that rank is the root. If this ever
     ! came out false the checks below would silently stop testing anything.
@@ -73,7 +82,7 @@ contains
     ! Verify successful execution
     ! Indices below are output file indices, not steps. The counter advances
     ! once per dump, and this deck dumps three times: at step 0, at the end of
-    ! the undulator module (step 30), and again for the qDumpEnd_G write. Only
+    ! the undulator module, and again for the qDumpEnd_G write. Only
     ! the first and last of those produce full aperp/electrons files, so the
     ! final full dump lands at index 2 while integrated runs 0, 1, 2.
     test_output_field_initial_file = trim(output_file_base) // "_aperp_0.h5"
@@ -84,9 +93,9 @@ contains
     test_output_electron_final_file = trim(output_file_base) // '_electrons_2.h5'
     test_output_integrated_final_file = trim(output_file_base) // '_integrated_2.h5'
 
-    expected_field_file = 'expected/f1main_expected_field.h5'
-    expected_electron_file = 'expected/f1main_expected_electrons.h5'
-    expected_integrated_file = 'expected/f1main_expected_integrated.h5'
+    expected_field_file = 'expected/@SER_GOLDEN@_expected_field.h5'
+    expected_electron_file = 'expected/@SER_GOLDEN@_expected_electrons.h5'
+    expected_integrated_file = 'expected/@SER_GOLDEN@_expected_integrated.h5'
 
     inquire(file=test_output_field_initial_file, exist=file_exists)
     @AssertTrue(file_exists)
@@ -133,6 +142,14 @@ contains
     @AssertEqual(rfield, expected_rfield, 1e-10_WP)
     @AssertEqual(ifield, expected_ifield, 1e-10_WP)
 
+    ! The power is gathered from the front, active and back sections of the
+    ! field separately, so check it as well as the field it comes from.
+    call readH5Dataset1DOntoRootProcess(trim(test_output_integrated_final_file), 'power', power, nZ2nodes)
+    call readH5Dataset1DOntoRootProcess(trim(expected_integrated_file), 'power', expected_power, nZ2nodes)
+
+    @AssertTrue(maxval(expected_power) > 0.0_WP)
+    @AssertEqual(expected_power, power, 1e-10_WP * maxval(expected_power))
+
     inquire(file=test_output_integrated_initial_file, exist=file_exists)
     @AssertEqual(file_exists, .true.)
 
@@ -160,4 +177,4 @@ contains
 
   end subroutine testSerialPuffinSimulationCompletes
 
-end module testSerialIntegration
+end module @SER_MODULE@
