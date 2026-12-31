@@ -144,8 +144,10 @@ contains
 
     ! The power is gathered from the front, active and back sections of the
     ! field separately, so check it as well as the field it comes from.
-    call readH5Dataset1DOntoRootProcess(trim(test_output_integrated_final_file), 'power', power, nZ2nodes)
-    call readH5Dataset1DOntoRootProcess(trim(expected_integrated_file), 'power', expected_power, nZ2nodes)
+    call readH5Dataset1DOntoRootProcess(trim(test_output_integrated_final_file), &
+      'power', power, nZ2nodes)
+    call readH5Dataset1DOntoRootProcess(trim(expected_integrated_file), &
+      'power', expected_power, nZ2nodes)
 
     @AssertTrue(maxval(expected_power) > 0.0_WP)
     @AssertEqual(expected_power, power, 1e-10_WP * maxval(expected_power))
