@@ -15,7 +15,6 @@
  qUndEnds = .true.
  qFMesh_G = .false.
  beam_file              = 'inputs/3D/beam_file_h5.in'
- meshType = 1
  sElectronThreshold     = 0.05
  iNumNodesX             = 85
  iNumNodesY             = 85

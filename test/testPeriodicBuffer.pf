@@ -1,69 +1,95 @@
-!> Unit tests for the length of the periodic wraparound buffer - see
-!! maxPeriodicBuff in para_field.f90 (UKFELs/Puffin#197).
+!> Unit tests for the periodic wraparound buffer when one rank holds the whole
+!! mesh - see maxPeriodicBuff, foldPeriodic and fillPeriodic in para_field.f90
+!! (UKFELs/Puffin#197).
 !!
 !! No MPI.
 
 module testPeriodicBuffer
 
   use pFUnit
-  use puffin_kinds, only: ip
-  use ParaField, only: maxPeriodicBuff
+  use puffin_kinds, only: ip, wp
+  use ParaField, only: fillPeriodic, foldPeriodic, maxPeriodicBuff
 
   implicit none
 
 contains
 
-  !! One rank owns the whole mesh, so the period is what limits the buffer
+  !! One rank may buffer a full period, and at least 3 cells however short the
+  !! mesh. A single periodic cell (nz2 = 2) must not be left without a buffer.
 
   @test
-  subroutine testOneRankStopsShortOfThirdAlias()
+  subroutine testLongestBufferOneRank()
 
-    @assertEqual(19_ip, maxPeriodicBuff(21_ip, 21_ip))
-    @assertEqual(1_ip, maxPeriodicBuff(3_ip, 3_ip))
-    @assertEqual(0_ip, maxPeriodicBuff(2_ip, 2_ip))
+    @assertEqual(20_ip, maxPeriodicBuff(21_ip, 1))
+    @assertEqual(3_ip, maxPeriodicBuff(3_ip, 1))
+    @assertEqual(3_ip, maxPeriodicBuff(2_ip, 1))
 
-  end subroutine testOneRankStopsShortOfThirdAlias
-
-
-  !! With more ranks it is the nodes rank 0 owns, as it always was
-
-  @test
-  subroutine testManyRanksLimitedByRankZero()
-
-    @assertEqual(10_ip, maxPeriodicBuff(11_ip, 21_ip))
-    @assertEqual(5_ip, maxPeriodicBuff(6_ip, 21_ip))
-    @assertEqual(1_ip, maxPeriodicBuff(2_ip, 4_ip))
-
-  end subroutine testManyRanksLimitedByRankZero
+  end subroutine testLongestBufferOneRank
 
 
-  !! With the longest buffer allowed, count the copies of each physical node
-  !! among the mesh and its buffer. The wraparound exchange pairs one mesh
-  !! node with one other copy, so none may have a third.
+  !! With more ranks, rank 0 must own every node the buffer is paired with
 
   @test
-  subroutine testNoNodeHeldThreeTimes()
+  subroutine testLongestBufferManyRanks()
 
-    integer(kind=ip) :: nz2, mainlen, node, iphys
-    integer(kind=ip), allocatable :: copies(:)
+    @assertEqual(10_ip, maxPeriodicBuff(11_ip, 2))
+    @assertEqual(1_ip, maxPeriodicBuff(2_ip, 2))
 
-    do nz2 = 2_ip, 40_ip
-      do mainlen = 2_ip, nz2
+  end subroutine testLongestBufferManyRanks
 
-        allocate(copies(nz2 - 1_ip))
-        copies = 0_ip
 
-        do node = 1_ip, nz2 + maxPeriodicBuff(mainlen, nz2)
-          iphys = mod(node - 1_ip, nz2 - 1_ip) + 1_ip
-          copies(iphys) = copies(iphys) + 1_ip
+  !! Every copy of a node ends up holding the sum over all of them, for buffers
+  !! from none at all to several periods long. Integers, so the sums are exact.
+
+  @test
+  subroutine testFoldSumsEveryCopy()
+
+    integer(kind=ip), parameter :: ntrans = 3_ip
+    integer(kind=ip) :: nz2, nbuff, node, it, period
+    real(kind=wp), allocatable :: was(:,:), arr(:), tot(:,:)
+
+    do nz2 = 2_ip, 7_ip
+      do nbuff = 0_ip, 15_ip
+
+        period = nz2 - 1_ip
+        allocate(was(ntrans, nz2 + nbuff), tot(ntrans, period))
+
+        tot = 0.0_wp
+        do node = 1_ip, nz2 + nbuff
+          do it = 1_ip, ntrans
+            was(it, node) = real(node**2 + 1000_ip * it, kind=wp)
+          end do
+          associate (first => mod(node - 1_ip, period) + 1_ip)
+            tot(:, first) = tot(:, first) + was(:, node)
+          end associate
         end do
 
-        @assertLessThanOrEqual(maxval(copies), 2_ip)
-        deallocate(copies)
+        arr = reshape(was, [size(was)])
+        call foldPeriodic(arr, nz2, ntrans)
+
+        do node = 1_ip, nz2 + nbuff
+          @assertEqual(tot(:, mod(node - 1_ip, period) + 1_ip), arr((node-1)*ntrans+1:node*ntrans))
+        end do
+
+        deallocate(was, tot)
 
       end do
     end do
 
-  end subroutine testNoNodeHeldThreeTimes
+  end subroutine testFoldSumsEveryCopy
+
+
+  !! Filling copies the first period out and leaves it alone
+
+  @test
+  subroutine testFillCopiesFirstPeriod()
+
+    real(kind=wp) :: arr(8)
+
+    arr = [1.0_wp, 2.0_wp, 3.0_wp, 9.0_wp, 9.0_wp, 9.0_wp, 9.0_wp, 9.0_wp]
+    call fillPeriodic(arr, 4_ip, 1_ip)
+    @assertEqual([1.0_wp, 2.0_wp, 3.0_wp, 1.0_wp, 2.0_wp, 3.0_wp, 1.0_wp, 2.0_wp], arr)
+
+  end subroutine testFillCopiesFirstPeriod
 
 end module testPeriodicBuffer

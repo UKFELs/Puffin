@@ -1,8 +1,7 @@
 !> Serial-build counterpart of puffin_e2e_tests_3d_long_redist_1rank: the
 !! CLARA single slice with a z2 buffer longer than its periodic mesh, held to
-!! the clara_test reference (UKFELs/Puffin#197). A periodic run on one rank
-!! exchanges the wraparound with itself, which here goes through the message
-!! queue in backends/serial/mpi_serial.f90 rather than a real MPI.
+!! the clara_test reference (UKFELs/Puffin#197). The serial backend, in
+!! puffin/lib/backends/serial/, must give the same answer as real MPI.
 
 module testSerial3DLongRedist
 

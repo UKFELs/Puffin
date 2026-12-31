@@ -1,0 +1,30 @@
+! avg_planar_ends on a periodic mesh of one cell (nz2 = 2), the single periodic
+! cycle. Every z2 node is a copy of node 1, so this is the hardest case for the
+! wraparound of the field buffer. The beam and field do not vary from one cycle
+! to the next, so it must reproduce avg_four_cell (UKFELs/Puffin#197).
+
+&MDATA
+ qOneD                  = .true.
+ beam_file              = 'inputs/beam_file.in'
+ seed_file              = 'inputs/1D/pol_seed_x.in'
+ q_noise                = .false.
+ qUndEnds               = .true.
+ sElectronThreshold     = 0.05
+ meshType               = 1
+ sperwaves              = 1.0
+ srho                   = 0.01
+ sux                    = 1.0
+ suy                    = 1.0
+ saw                    = 1.0
+ sgamma_r               = 100.0
+ lambda_w               = 0.04
+ zundType               = 'planepole'
+ taper                  = 0.0
+ lattFile               = ''
+ stepsPerPeriod         = 4
+ nPeriods               = 6
+ iWriteNthSteps         = 100000
+ iWriteIntNthSteps      = 100000
+ qAveraged              = .true.
+ lambdarPerCell         = 1.0
+ /

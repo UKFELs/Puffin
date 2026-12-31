@@ -5,7 +5,7 @@
 !! Configured by test/CMakeLists.txt into one test file per case, all held to
 !! the same clara_test reference: clara_test itself on 2 ranks, and
 !! clara_long_redist on 1 and 2. That deck asks for a z2 buffer longer than
-!! the periodic mesh and never relays it out by choice, which on 1 rank used
+!! the periodic mesh and never re-lays it out by choice, which on 1 rank used
 !! to lose part of the field source (UKFELs/Puffin#197).
 !!
 !! The beam is read from a fixed HDF5 file (clara_electrons_0.h5) rather than
@@ -77,6 +77,7 @@ contains
     print *, 'Testing 3D Puffin simulation completion (CLARA single-slice)...'
 
     call puffin_main(test_file_1, qOK)
+    @AssertTrue(qOK)
 
     write(step_str, '(i0)') CLARA_FINAL_INDEX
 

@@ -119,12 +119,6 @@ configure_file(
 
 # 3D CLARA single-slice test inputs
 configure_file(
-  "${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/clara_test.in"
-  "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/clara_test.in"
-  COPYONLY
-)
-
-configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/beam_file_h5.in"
   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/beam_file_h5.in"
   COPYONLY
@@ -460,6 +454,41 @@ else()
 
 endif()
 
+
+
+# A periodic mesh of a single cell on one rank (UKFELs/Puffin#197), in either
+# kind of build: only the pFUnit declaration of the test differs.
+foreach(f avg_single_cell.in pol_seed_x.in)
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/1D/${f}"
+                 "${CMAKE_CURRENT_BINARY_DIR}/inputs/1D/${f}" COPYONLY)
+endforeach()
+foreach(kind field electrons)
+  configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/expected/1D/avg_four_cell_expected_${kind}.h5"
+    "${CMAKE_CURRENT_BINARY_DIR}/expected/1D/avg_four_cell_expected_${kind}.h5"
+    COPYONLY)
+endforeach()
+
+if (ENABLE_PARALLEL)
+  set(CELL_TEST "@mpitest(npes=[1])")
+  set(CELL_ARG "this")
+  set(CELL_ARG_DECL "class(MpiTestMethod), intent(inout) :: this")
+  set(CELL_MAX_PES MAX_PES 1)
+else()
+  set(CELL_TEST "@test")
+  set(CELL_ARG "")
+  set(CELL_ARG_DECL "")
+  set(CELL_MAX_PES "")
+endif()
+
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testSingleCell.pf.in"
+               "${CMAKE_CURRENT_BINARY_DIR}/testSingleCell.pf" @ONLY)
+
+add_pfunit_ctest (puffin_e2e_tests_avg_single_cell
+  TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/testSingleCell.pf"
+  LINK_LIBRARIES puffin_mpi
+  ${CELL_MAX_PES}
+)
 
 
 # A run that cannot keep its electrons inside the parallel field has to stop,

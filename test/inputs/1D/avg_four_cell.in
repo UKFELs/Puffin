@@ -1,0 +1,29 @@
+! avg_single_cell with four periodic cells instead of one (nz2 = 5). Not run as
+! a test: it is the reference avg_single_cell is checked against, made on 2
+! ranks so that it never uses the one-rank wraparound. See testSingleCell.pf.in.
+
+&MDATA
+ qOneD                  = .true.
+ beam_file              = 'inputs/beam_file.in'
+ seed_file              = 'inputs/1D/pol_seed_x.in'
+ q_noise                = .false.
+ qUndEnds               = .true.
+ sElectronThreshold     = 0.05
+ meshType               = 1
+ sperwaves              = 4.0
+ srho                   = 0.01
+ sux                    = 1.0
+ suy                    = 1.0
+ saw                    = 1.0
+ sgamma_r               = 100.0
+ lambda_w               = 0.04
+ zundType               = 'planepole'
+ taper                  = 0.0
+ lattFile               = ''
+ stepsPerPeriod         = 4
+ nPeriods               = 6
+ iWriteNthSteps         = 100000
+ iWriteIntNthSteps      = 100000
+ qAveraged              = .true.
+ lambdarPerCell         = 1.0
+ /
