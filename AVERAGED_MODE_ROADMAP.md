@@ -40,9 +40,9 @@ section of `doc/manual.tex`. The accuracy map and its harness are in `benchmark/
 | W3c | Odd-harmonic bands (`avgHarmonics`) | **Done** — merged in #148; 3rd validated to 0.6% in 1D, 5th 17% low and not understood; 3D diffraction e2e in #177 | W3b ✅ | #129 ✅, #148, #177 |
 | W3d | 3D even harmonics & band descriptor | **Part B done** — `tAvgBand` descriptor (#166), first-order 3D even harmonics (#179, #181), B5 decision to stay at first order. **Parts A3 & C open** (real-valued carrier, per-band z2 sampling) | W3c ✅ | #155, #178 |
 | W4 | Compatibility: periodic mesh, lattices, detuning/tapers, restart | **Done** — guards in (#134), detuned/taper per-particle `xi/p2` in #149; one `dev` bug left open (#132) | — | #149, #132 |
-| W5 | Diagnostics, dump metadata and viz tools | **Done** — metadata & viz (#134), per-band power datasets & viz (#176), phase-wrap fix (#182), handedness pinned to the undulator field (#143) | — | #176 |
-| W6 | Finish the accuracy map | Partly done — 1D planar and helical SASE validated (#141 was the gain-length fit), harmonic back-action measured (negligible), 1D CSE in open PR #163; rho scan (#130), A-term, 5th-harmonic gap, and 3D SASE left | — | #130, #141, PR #163 |
-| W7 | Housekeeping: buffer bug, benchmarks, defaults | Partly done — scaled 3D averaged decks in #162; z2 mesh defaults and validation done (#140); `calcBuff` / exit-0 (#128) and `NBZ2_G` open | — | #128, #140 |
+| W5 | Diagnostics, dump metadata and viz tools | **Done** — metadata & viz (#134), per-band power datasets & viz (#176), phase-wrap fix (#182), double-precision 3D power (#186), handedness pinned to the undulator field (#187) | — | #176, #186, #187 |
+| W6 | Finish the accuracy map | Partly done — 1D planar and helical SASE validated (#141 fixed in #193), harmonic back-action measured (negligible), 1D CSE in open PR #163; rho scan (#130), A-term, 5th-harmonic gap, and 3D SASE left | — | #130, #141 ✅, PR #163 |
+| W7 | Housekeeping: buffer bug, benchmarks, defaults | Mostly done — scaled 3D averaged decks (#162), `calcBuff` recovery & non-zero exit (#188), z2 mesh validation (#191), and automatic `qDiffLocal` halo (#192) merged; `NBZ2_G` (with #172) and a quick averaged benchmark remain open | — | #128 ✅, #140 ✅, #168 ✅, #172 |
 
 Raised by this work:
 
@@ -50,13 +50,13 @@ Raised by this work:
 |---|---|---|
 | Periodic meshes with under 2 active nodes per rank fail, and corrupt `/power`, in both solver modes; temporal meshes are exact | W4 | `dev` — open as #132 |
 | `NBZ2_G` sizes the z2 absorbing boundary in nodes, not length | W2, W7 | open (with W7 / #172) |
-| A failed field rearrangement exits with status 0 | W7 | open as #128 |
-| `compare_sase.py` fitted the gain length to total power, which in an unaveraged helical run includes a near-DC field at the bunch ends: read 5-6% long at every mesh | W6 / #141 | **fixed** — fitted in band |
+| `calcBuff` short-buffer failure & failed field rearrangement exiting with status 0 | W7 | **fixed** on `dev` in PR #188 (#128); 2-rank frequent-redistribution sensitivity filed as #189 |
+| `compare_sase.py` fitted the gain length to total power, which in an unaveraged helical run includes a near-DC field at the bunch ends: read 5-6% long at every mesh | W6 / #141 | **fixed** on `dev` in PR #193 — fitted in band |
 | `shuntBeam` places the beam a tenth of a *field* cell from the mesh start, so the same beam sits at a different z2 origin in the two modes | W6 | benign; documented in `compare_sase.py` |
 | Planar and elliptical Bessel factor evaluated for the carrier: radiation at a red-detuned module's own resonance f was under-coupled (needs JJ(f xi)) | W4, W6 | **fixed** in #149 — `xi_j / p2_j`; planar and elliptical goldens regenerated |
 | With no lattice file `zundtype_arr(1)` is never set, so `initUndulator` makes `zUndType_G` 32 NULs and the main-input type runs as `'puffin'` with fx, fy | — | **fixed** on `dev` in PR #183 (#150) |
 | `plotPolarization` reflected negative phases instead of wrapping | W5 | **fixed** on `dev` in PR #182 (#142) |
-| `m_trapz` / `m_trapz2D` in `av_write.f90` used single-precision `real`, so 3D `/power` was good to ~1e-7 only | W3c / #177 | **fixed** in PR #186 (#180); default-suite 3D power goldens regenerated, `shcse_big` / `clara_full` pending |
+| `m_trapz` / `m_trapz2D` in `av_write.f90` used single-precision `real`, so 3D `/power` was good to ~1e-7 only | W3c / #177 | **fixed** on `dev` in PR #186 (#180); default-suite 3D power goldens regenerated, `shcse_big` / `clara_full` pending under #170 |
 | Omitted longitudinal paraxial field $E_z$ breaks co-tilt invariance for planar/elliptical 3D even harmonics | W3d / #155 | open design decision as #178 |
 
 ---
@@ -837,26 +837,34 @@ above.
 
 ## W7 — Housekeeping
 
-**On hold** — deliberately not picked up, pending a decision on the `calcBuff` item. W2 and
-W4 each turned up another member of the same family, so they are collected here rather than
-fixed in passing.
+**Mostly done** — the `calcBuff` / exit-status, mesh-validation, and z2-local halo items
+have landed on `dev`; `NBZ2_G` and a quick averaged benchmark remain open.
 
-- **#128** — `calcBuff` rounds the field buffer short; fixed in averaged mode only, because
-  fixing it generally shifts e2e goldens at the 1e-10 level.
-- **`NBZ2_G`** — the z2 absorbing boundary is sized in *nodes*, not length, so it covers
-  ~10x more of a coarse envelope mesh than of an unaveraged one. Measured under W2: ~6% of
-  the field absorbed over 20 periods against 0.45% unaveraged. Same family as #128 — a node
-  count that does not survive mesh coarsening. Until it is settled, 3D averaged runs want
-  `sBeta = 0`, which is what `deck3d.in` does.
-- **A failed rearrangement exits 0**, so a half-finished run is indistinguishable from a
-  finished one except by its last write's `zbarTotal` — which is how one bogus comparison
-  got made during W4 before it was caught. `benchmark/averaged/compare3d.py` now refuses to
-  compare runs that ended at different zbar; the real fix is to exit non-zero.
+- **#128 (`calcBuff` and non-zero exit) — Done in PR #188 (`98cd74c`).** On a second buffer
+  overrun in the same step `calcBuff` switches to the exact bound `floor(z2/dz2) + 2` (so
+  no existing e2e goldens move), and an unrecoverable rearrangement returns `qOK = .false.`
+  through `puffin_main` so `main.f90` finalises MPI and exits 1 (covered by
+  `puffin_e2e_tests_short_redist`, `puffin_e2e_tests_failed_run`, and
+  `puffin_failed_run_exit_status`). A separate 2-rank sensitivity to frequent
+  redistribution (`~5e-8` in field) was filed as #189.
+- **#140 (z2 mesh defaults & validation) — Done in PR #191 (`3cee03b`).** Keeps
+  `lambdarPerCell = 1.0` default, warns once on root when `nodesPerLambdar` is explicitly
+  set in averaged mode, and rejects sub-cell periodic meshes / temporal simple beams as
+  well as `nz2 < 2` (periodic) or `< 3` (temporal).
+- **#168 (automatic `iDiffHalo` for `qDiffLocal`) — Done in PR #192 (`257b746`).** Defaults
+  `iDiffHalo = 0` (`max(20, ceil(4.5 sigma_z / dz2))`), with a 20-node floor for coarse
+  averaged meshes and automatic fallback to global diffraction when the halo does not fit
+  or an averaged band edge falls in the damped low band.
+- **`NBZ2_G`** — still open (with #172). The z2 absorbing boundary is sized in *nodes*, not
+  length, so it covers ~10x more of a coarse envelope mesh than of an unaveraged one
+  (measured under W2: ~6% of the field absorbed over 20 periods against 0.45% unaveraged).
+  Until it is settled, 3D averaged runs want `sBeta = 0`, which is what `deck3d.in` does.
 - **The `qUnique = .false.` path on a periodic mesh** — see W4. Pre-existing, affects both
   solver modes, and bigger than the rest of this list. Filed as UKFELs/Puffin#132.
-- **Benchmarks and defaults.** Add an averaged case to the benchmark suite. The cheapest
-  converged setting on the 1D validation deck is `stepsPerPeriod = 1`, `lambdarPerCell = 1`;
-  the 3D deck converges at `stepsPerPeriod = 2`, `lambdarPerCell = 1`.
+- **Benchmarks and defaults.** Scaled 3D averaged decks landed in PR #162; adding a quick
+  averaged case to `run_benchmarks.py` is still open. The cheapest converged setting on the
+  1D validation deck is `stepsPerPeriod = 1`, `lambdarPerCell = 1`; the 3D deck converges
+  at `stepsPerPeriod = 2`, `lambdarPerCell = 1`.
 
 ---
 
@@ -870,22 +878,26 @@ Done, in order of landing on `dev`:
 3. **W4** — compatibility guards, periodic/lattice/drift/chicane validation (#134), and
    per-particle `xi_j / p2_j` for detuned modules and tapers (#149).
 4. **W5** — dump metadata, averaged-aware viz tools (#134), per-band power datasets &
-   viz (#176), and `plotPolarization` phase-wrap fix (#182).
+   viz (#176), `plotPolarization` phase-wrap fix (#182), double-precision 3D power (#186),
+   and handedness pinned to the undulator field (#187).
 5. **W3** — field storage (`tFieldValues`, #139), general elliptical polarisation (#146),
    odd-harmonic bands (#148), `tAvgBand {freq, harm}` descriptor (#166), 3D harmonic
    diffraction e2e tests (#177), and first-order 3D even harmonics (#179, #181).
-6. **W6, in part** — 1D helical SASE validated against a refined reference (gain length to
-   0.3%, saturation power to 0.5%, #141); 1D planar SASE validated from shot noise past saturation (gain length
+6. **W6, in part** — 1D planar SASE validated from shot noise past saturation (gain length
    to 0.16%, saturation power to 1.2%, spectral centre to 1e-5, bunching to 1.6%, at 44x
-   the speed); harmonic back-action measured (negligible); 1D helical CSE benchmarked in
-   open PR #163.
+   the speed); 1D helical SASE validated against a refined reference (gain length to 0.3%,
+   saturation power to 0.5%, #141 / PR #193); harmonic back-action measured (negligible);
+   1D helical CSE benchmarked in open PR #163.
+7. **W7, in part** — scaled 3D averaged benchmark decks (#162), `calcBuff` recovery and
+   non-zero exit on failed rearrangement (#128 / PR #188), z2 mesh validation (#140 / PR
+   #191), and automatic `iDiffHalo` for `qDiffLocal` (#168 / PR #192).
 
 Open, tracked in GitHub issues:
 
-1. **W7 housekeeping & correctness** — `calcBuff` rounding & non-zero exit on failed
-   rearrangement (#128), `NBZ2_G` node-count scaling (with #172), and regenerating the `shcse_big` and `clara_full` goldens after #180 (before the
-   next `dev` -> `master` PR: the big test checks power to 1e-12). Scaled 3D averaged decks
-   landed in #162; a quick averaged case in `run_benchmarks.py` is still open.
+1. **W7 housekeeping & release prep** — `NBZ2_G` node-count scaling (with #172),
+   regenerating `shcse_big` and `clara_full` goldens after #169 and #180 (#170, before the
+   next `dev` -> `master` PR: the big test checks power to 1e-12), and a quick averaged
+   case in `run_benchmarks.py`.
 2. **W6 accuracy map** — `rho` scan for the ~1%
    planar residual (#130), A-term, 5th-harmonic gap, 3D SASE, and landing PR #163 (1D CSE).
 3. **W3d / #155 follow-ups** — decide on paraxial $E_z$ for 3D even harmonics (#178),
@@ -924,8 +936,8 @@ Honest limits of what has been shown, rather than open tasks:
   0.16% is a limit approached, not a converged value — the same caveat the seeded study's
   ~1% planar remainder carries, and the two are the same size.
 - **Undulator ends are untested in 3D and across modules.** `getAvgEnvelope` uses the `by`
-  ramp for both components, while the helical `bx` ramp has a different shape (#147) — a
-  phase difference that would recur at every module boundary with `qUndEnds` on, rather
-  than once.
+  ramp (2 periods) for both components, while PR #184 (#147 part 1) changed the helical
+  `bx` / `bz` x-component ramps to symmetric 1-period ramps (still a different duration
+  from `by`), and the 3D DC filter phase (#147 part 2) remains open.
 - **Saturation is not validated, and should not be expected to agree.** The 3D deck is run
   far enough to start rolling over precisely so the divergence is visible in the series.
