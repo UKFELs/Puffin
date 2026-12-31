@@ -388,9 +388,6 @@ aliased values too (3% and 12%).
 - Per-band integrated power datasets (`power_h*`, `powerSI_h*`) and viz support
   are now **done** (PR #176, #152); `compare_sase.py` / `compare3d.py` still
   read only the fundamental's two components.
-- The separate-dataset field writer (`hdf5_puff.f90`, `qSep`) names harmonic
-  datasets `_h3x`, `_h3y`, ..., but nothing sets `qSeparateStepFiles_G` from the
-  input, so that path is unreachable and untested (removal tracked in #106).
 - **Bands overlap below `lambdarPerCell = 0.5`.** Each band's mesh then holds
   more than +/-1 carrier frequency about its harmonic, and radiates everything
   there with its own coupling: on #149's case B (0.125, a module at 0.75 of

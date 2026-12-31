@@ -1313,9 +1313,7 @@ Logicals to switch on/off the writing of field, electron phase space coordinates
 
 {\bf qSeparateFiles}
 
-(Now no longer used, does nothing - only there for compatibility issues. Will be removed completely soon.)
-
-If each rank is writing its own file for the hdf5 files. If = true, then the files will need to be gathered together in post for analysis. Depending on the file system, this may be faster or slower for you. There are some post-processing python scripts to show how you might stitch the files together in post. (Deprecated) [.false.]
+(Deprecated) No longer used, and does nothing. It is still accepted so that old input files will not break; setting it to {\bf .true.} prints a warning. The hdf5 output is always written collectively, with all ranks writing to a single file per dump. [.false.]
 
 
 \subsubsection{Numerical Integration}

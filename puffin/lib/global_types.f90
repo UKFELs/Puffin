@@ -399,7 +399,6 @@ type :: tOutputConfig
     character(1024_ip) :: seed_filename         ! zSFile_G
 
     ! Output control flags
-    logical :: separate_step_files              ! qSeparateStepFiles_G
     logical :: write_hdf5                       ! qhdf5_G
     logical :: write_sdds                       ! qsdds_G
     integer(kind=ip) :: output_info_level       ! ioutInfo_G

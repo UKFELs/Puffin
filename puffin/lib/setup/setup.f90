@@ -51,7 +51,7 @@ contains
         sEmit_n, mag, fr, sA0_Re, sA0_Im, nbeams, qMatched_A, Ipk, alphax, alphay, emitx, emity, &
         iMPsZ2PerWave, nseeds, freqf, ph_sh, SmeanZ2, qFlatTopS, sSeedSigma, emptstring, &
         zUndType, sFieldModelLength, q_noise, qMeasure, sElectronThreshold, sDiffFrac, sBeta, &
-        srho, saw, sgammar, lambda_w, fx, fy, qOKL, qSwitches, qSeparateStepFiles, &
+        srho, saw, sgammar, lambda_w, fx, fy, qOKL, qSwitches, &
         qFormattedFiles, sFiltFrac, taper, qSimple, dist_f, field_file, zFileName, zFile, &
         LattFile, sLengthOfElm, iNodes, nodesperlambda, stepsPerPeriod, nperiods, qWrite, &
         qResume, error, WP, tProcInfo_G, tErrorLog_G, log_error, filenamenoextension, &
@@ -123,7 +123,6 @@ contains
 
 
       call read_in(zFileName, &
-         qSeparateStepFiles,&
          qFormattedFiles,   &
          qResume,           &
          sZ,                &

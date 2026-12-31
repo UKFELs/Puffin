@@ -9,7 +9,6 @@ USE puffin_constants, only: pi, c, e_0, m_e, q_e
 USE Globals, only: NZ2_G, npts_I_G, dz2_I_G, ata_G, tArrayE, tArrayA, tArrayZ, qOneD_G
 use avWrite, only: gpowerp, getcurr, getslicetwiss
 use puffin_kinds, only: WP, IP
-use hdf5PuffID, only: outputh5beamfilesid, outputh5field3did
 use hdf5PuffColl, only: outputh5beamfilessd, outputh5field3dsd, outputh5field1d2compsd, &
   createintegrated1dfloat, addh5field1dfloat
 use GlobalTypes, only: tSimulationContext
@@ -29,7 +28,7 @@ contains
 !! @ Todo remove unused vars - filename parameters are not required.
 
   subroutine wr_h5(sZ, sZ_loc, tArrayA, tArrayE, tArrayZ, iL, &
-                   iIntWr, iWr, qSep, qWriteFull, &
+                   iIntWr, iWr, qWriteFull, &
                    qWriteInt, nslices, ctx, qOK)
 
     implicit none (type, external)
@@ -46,7 +45,6 @@ contains
     real(kind=wp), dimension(nslices) :: bun1,bun2,bun3,bun4,bun5,sq, wrEArray, avGam4Unsc
 
     integer(kind=ip), intent(in) :: iIntWr, iWr
-    logical, intent(in) :: qSep !< whether to write separate files
     type(tSimulationContext), intent(inout) :: ctx
     logical, intent(inout) :: qOK  !< Flag set if any probs happen
     integer :: error, numSpatialDims
@@ -56,7 +54,6 @@ contains
     real(kind=wp) :: PowScale !< Scaling factor for power
     integer(kind=ip) :: ic, icr, ici, inew !< field component, its two dataset slots, create flag
     integer(kind=ip) :: ib, nBands !< harmonic band index and count (>1 only when extra bands exist)
-    character(8) :: cSfx !< per-component dataset-name suffix, empty with one component
     character(16) :: bSfx !< per-band dataset-name suffix, e.g. _h1, _h3
     error = 0
     slicetrim=(4*pi*ctx%frame%rho*nslices)-ctx%mesh%dz2*ctx%mesh%nz2
@@ -68,25 +65,12 @@ contains
 
 !      time = sZ ! real(iCSteps,kind=wp)*sStepSize*lg_G/c
 
-      if (qSep) then
-!        print *,'Dumping particles individually...'
-
-        call cpu_time(stime)
-        call outputH5BeamFilesID(time, sz_loc, iL, error, ctx)
-        call cpu_time(ftime)
-!        print '("Dumped particles separately. Took time = ",f6.3," secs on rank ",i5)'&
-!          ,ftime-stime,tProcInfo_G%rank
-
-      else
-
-!        print *,'Dumping particles to single file...'
-        call cpu_time(stime)
-        call outputH5BeamFilesSD(time, sz_loc, iL, error, ctx)
-        call cpu_time(ftime)
-!        print '("Dumped particles to one file. Took time = ",f6.3," seconds on rank ",i5)'&
-!          ,ftime-stime,tProcInfo_G%rank
-
-      end if
+!      print *,'Dumping particles to single file...'
+      call cpu_time(stime)
+      call outputH5BeamFilesSD(time, sz_loc, iL, error, ctx)
+      call cpu_time(ftime)
+!      print '("Dumped particles to one file. Took time = ",f6.3," seconds on rank ",i5)'&
+!        ,ftime-stime,tProcInfo_G%rank
 
       if (error /= 0) goto 1000
 
@@ -154,110 +138,47 @@ contains
 ! final argument  checks for all active field on single root node ...
 ! should say if qUnique or rank=0...
 
-!!!
-! This is the behaviour for individual dumping.
-!
-
-
       else
 
         numSpatialDims=3
 
-        if (qSep) then
-
-!        print *, "Dumping separate fields"
-
-          call cpu_time(stime)
-
-!         With one component the dataset names are unchanged, so existing
-!         readers are unaffected. With two they gain _x and _y, and averaged
-!         mode's harmonic bands _h3x, _h3y and so on.
-
-          do ic = 1, ctx%field%nComp
-
-            if (ctx%field%nComp == 1_ip) then
-              cSfx = " "
-            else if (ic == 1_ip) then
-              cSfx = "_x"
-            else if (ic == 2_ip) then
-              cSfx = "_y"
-            else if (mod(ic, 2_ip) == 1_ip) then
-              write(cSfx, '("_h", i0, "x")') ctx%field%band((ic + 1_ip) / 2_ip)%harm
-            else
-              write(cSfx, '("_h", i0, "y")') ctx%field%band((ic + 1_ip) / 2_ip)%harm
-            end if
-
-            call outputH5Field3DID(time, sz_loc, iL, error, ctx%field%tlflen, &
-                                    "aperp_front_real"//trim(cSfx), &
-                                    ctx%field%fr_r(:,ic), &
-                                    ctx%field%ffs, ctx%field%ffe, .false., ctx)
-            call outputH5Field3DID(time, sz_loc, iL, error, ctx%field%tlflen, &
-                                    "aperp_front_imag"//trim(cSfx), &
-                                    ctx%field%fr_i(:,ic), &
-                                    ctx%field%ffs, ctx%field%ffe, .false., ctx)
-            call outputH5Field3DID(time, sz_loc, iL, error, ctx%field%mainlen, &
-                                    "aperp_active_real"//trim(cSfx), &
-                                    ctx%field%ac_r(:,ic), &
-                                    ctx%field%fz2, ctx%field%ez2, .true., ctx)
-            call outputH5Field3DID(time, sz_loc, iL, error, ctx%field%mainlen, &
-                                    "aperp_active_imag"//trim(cSfx), &
-                                    ctx%field%ac_i(:,ic), &
-                                    ctx%field%fz2, ctx%field%ez2, .true., ctx)
-            call outputH5Field3DID(time, sz_loc, iL, error, ctx%field%tlelen, &
-                                    "aperp_back_real"//trim(cSfx), &
-                                    ctx%field%bk_r(:,ic), &
-                                    ctx%field%ees, ctx%field%eee, .false., ctx)
-            call outputH5Field3DID(time, sz_loc, iL, error, ctx%field%tlelen, &
-                                    "aperp_back_imag"//trim(cSfx), &
-                                    ctx%field%bk_i(:,ic), &
-                                    ctx%field%ees, ctx%field%eee, .false., ctx)
-
-          end do
-
-          call cpu_time(ftime)
-!        print '("Dumped separate fields. Took time = ",f6.3," secs on rank ",i5)' &
-!          ,ftime-stime,tprocinfo_g%rank
-
-        else
-
 !        print *, "Dumping all fields together"
-          call cpu_time(stime)
+        call cpu_time(stime)
 
-          do ic = 1, ctx%field%nComp
+        do ic = 1, ctx%field%nComp
 
-            icr = 2_ip*(ic - 1_ip)
-            ici = icr + 1_ip
-            if (ic == 1_ip) then
-              inew = 1_ip
-            else
-              inew = 2_ip
-            end if
+          icr = 2_ip*(ic - 1_ip)
+          ici = icr + 1_ip
+          if (ic == 1_ip) then
+            inew = 1_ip
+          else
+            inew = 2_ip
+          end if
 
-            call outputH5Field3DSD(time, sz_loc, iL, error, &
-                                    ctx%field%tlflen, ctx%field%fr_r(:,ic), &
-                                    ctx%field%ffs, ctx%field%ffe, icr, inew, .false., ctx)
-            call outputH5Field3DSD(time, sz_loc, iL, error, &
-                                    ctx%field%tlflen, ctx%field%fr_i(:,ic), &
-                                    ctx%field%ffs, ctx%field%ffe, ici, 2, .false., ctx)
-            call outputH5Field3DSD(time, sz_loc, iL, error, &
-                                    ctx%field%mainlen, ctx%field%ac_r(:,ic), &
-                                    ctx%field%fz2, ctx%field%ez2, icr, 2, .true., ctx)
-            call outputH5Field3DSD(time, sz_loc, iL, error, &
-                                    ctx%field%mainlen, ctx%field%ac_i(:,ic), &
-                                    ctx%field%fz2, ctx%field%ez2, ici, 2, .true., ctx)
-            call outputH5Field3DSD(time, sz_loc, iL, error, &
-                                    ctx%field%tlelen, ctx%field%bk_r(:,ic), &
-                                    ctx%field%ees, ctx%field%eee, icr, 2, .false., ctx)
-            call outputH5Field3DSD(time, sz_loc, iL, error, &
-                                    ctx%field%tlelen, ctx%field%bk_i(:,ic), &
-                                    ctx%field%ees, ctx%field%eee, ici, 2, .false., ctx)
+          call outputH5Field3DSD(time, sz_loc, iL, error, &
+                                  ctx%field%tlflen, ctx%field%fr_r(:,ic), &
+                                  ctx%field%ffs, ctx%field%ffe, icr, inew, .false., ctx)
+          call outputH5Field3DSD(time, sz_loc, iL, error, &
+                                  ctx%field%tlflen, ctx%field%fr_i(:,ic), &
+                                  ctx%field%ffs, ctx%field%ffe, ici, 2, .false., ctx)
+          call outputH5Field3DSD(time, sz_loc, iL, error, &
+                                  ctx%field%mainlen, ctx%field%ac_r(:,ic), &
+                                  ctx%field%fz2, ctx%field%ez2, icr, 2, .true., ctx)
+          call outputH5Field3DSD(time, sz_loc, iL, error, &
+                                  ctx%field%mainlen, ctx%field%ac_i(:,ic), &
+                                  ctx%field%fz2, ctx%field%ez2, ici, 2, .true., ctx)
+          call outputH5Field3DSD(time, sz_loc, iL, error, &
+                                  ctx%field%tlelen, ctx%field%bk_r(:,ic), &
+                                  ctx%field%ees, ctx%field%eee, icr, 2, .false., ctx)
+          call outputH5Field3DSD(time, sz_loc, iL, error, &
+                                  ctx%field%tlelen, ctx%field%bk_i(:,ic), &
+                                  ctx%field%ees, ctx%field%eee, ici, 2, .false., ctx)
 
-          end do
+        end do
 
-          call cpu_time(ftime)
+        call cpu_time(ftime)
 !        print '("Dumped fields together. Took time = ",f6.3," secs on rank ",i5)' &
 !          ,ftime-stime,tprocinfo_g%rank
-        end if
 !      call outputH5Field3DSDattrs(time, error, ctx%field%tlflen, &
 !                                  ctx%field%fr_r(:,1), ctx%field%ffs, &
 !                                  ctx%field%ffe, 0, .false.)
@@ -267,7 +188,7 @@ contains
 
 ! Zposition is probably to be recorded not at each timestep
 ! Todo: move into main
-!      call outputH5Z(sZ, tArrayZ, iStep, qSep, zDFName, qOKL)
+!      call outputH5Z(sZ, tArrayZ, iStep, zDFName, qOKL)
 !      if (.not. qOKL) goto 1000
 
     end if

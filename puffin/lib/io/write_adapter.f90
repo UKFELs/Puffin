@@ -19,7 +19,7 @@ use hdf5_puff, only: wr_h5, tArrayE, tArrayA, tArrayZ, iStep
 use ParaField, only: iTemporal
 use cwrites, only: wrarray, qWrArray_G
 use GlobalTypes, only: tSimulationContext
-use Globals, only: qInitWrLat_G, qhdf5_G, qSeparateStepFiles_G
+use Globals, only: qInitWrLat_G, qhdf5_G
 
 implicit none (type, external)
 private
@@ -111,7 +111,7 @@ subroutine wr_cho(sZ, sZl, ctx, iL, qWriteInt, qWriteFull, qOK)
 
     call wr_h5(sZ, szl, tArrayA, tArrayE, tArrayZ, iL, &
                ctx%output%write_nth_steps_intermediate, ctx%output%write_nth_steps, &
-               qSeparateStepFiles_G, qWriteFull, qWriteInt, nslices, ctx, qOK)
+               qWriteFull, qWriteInt, nslices, ctx, qOK)
 
   end if
 

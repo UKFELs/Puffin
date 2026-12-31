@@ -16,7 +16,7 @@ public :: alphax, alphay, beamCenZ2, chirp, dist_f, emitx, emity, emptstring, er
            filenamenoextension, fr, freqf, fx, fy, gamma_d, iMPsZ2PerWave, initializeprocessors, &
            iNodes, iNumElectrons, Ipk, lambda_w, LattFile, log_error, mag, nbeams, nodesperlambda, &
            nperiods, nseeds, ph_sh, q_noise, qFlatTopS, qFormattedFiles, qMatched_A, qMeasure, &
-           qOKL, qResume, qSeparateStepFiles, qSimple, qSwitches, qWrite, sA0_Im, sA0_Re, saw, &
+           qOKL, qResume, qSimple, qSwitches, qWrite, sA0_Im, sA0_Re, saw, &
            sBeta, sDiffFrac, sElectronThreshold, sEleSig, sEmit_n, sFieldModelLength, sFiltFrac, &
            sgammar, sLenEPulse, sLengthOfElm, SmeanZ2, sQe, srho, sSeedSigma, stepsPerPeriod, &
            taper, tErrorLog_G, tProcInfo_G, WP, zFile, zFileName, zUndType
@@ -62,8 +62,6 @@ public :: alphax, alphay, beamCenZ2, chirp, dist_f, emitx, emity, emptstring, er
 ! qOKL               - Local error flag
 ! sSeedSigma         - Information of the seed field
 ! qSwitches          - if allowing different scenarios when running code
-! qSeparateStepFiles - if to write data to separate step
-!                      files or all steps in one file
 ! qFormattedFiles    - if output data files to be formatted or binary
 ! zFileName          - Input data file name
 ! zFile              - Input file name without extension
@@ -137,7 +135,6 @@ REAL(KIND=WP)    :: sFocusfactor
 LOGICAL          :: qOKL
 
 LOGICAL          :: qSwitches(nSwitches_CG)
-LOGICAL          :: qSeparateStepFiles
 LOGICAL          :: qFormattedFiles
 
 REAL(KIND=WP)    :: sFiltFrac, taper
