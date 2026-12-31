@@ -80,10 +80,9 @@ that Puffin uses, implemented for a communicator of size 1:
   receive buffer at the displacement MPI defines, or do nothing at all when the
   caller passes `MPI_IN_PLACE` (detected by address, as real MPI does).
 - Sends and receives are supported **only to and from ourselves**, through a
-  small FIFO of buffered messages. Puffin genuinely needs this: with a periodic
-  field mesh, rank 0 and rank `size-1` are the same process when `size == 1`,
-  and the wrap-around in `para_field.f90` posts an `MPI_ISSEND` to itself and
-  then receives it.
+  small FIFO of buffered messages, as real MPI allows. The periodic wrap-around
+  in `para_field.f90` used to rely on this; on one rank it now folds the field
+  locally instead.
 - Anything that can only mean something on more than one rank - a send to a
   rank that does not exist, a receive with no matching message already posted -
   stops the run with a diagnostic. That is deliberate. A stub that silently
@@ -140,6 +139,9 @@ if that matters. CMake says so at configure time.
 - `puffin_e2e_tests_serial_long_redist` and `puffin_e2e_tests_serial_lose_back` -
   the same test on two decks whose z2 buffer reaches the end of the mesh, from
   the start and from the undulator on (UKFELs/Puffin#196).
+- `puffin_e2e_tests_serial_3d_long_redist` and `puffin_e2e_tests_avg_single_cell` -
+  periodic meshes shorter than their z2 buffer, down to a single cell, which
+  test the one-rank wrap-around (UKFELs/Puffin#197).
 
 The `puffin_e2e_tests*` suites are declared `@mpitest(npes=[2])` and so are
 built only for a parallel configure, as are the opt-in slow and big tiers.

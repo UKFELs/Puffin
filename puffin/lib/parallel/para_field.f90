@@ -28,8 +28,8 @@ use mpi, only: MPI_ALLGATHER, mpi_allreduce, mpi_alltoallv, mpi_barrier, MPI_Bca
 implicit none (type, external)
 private
 
-public :: getinnode, getlocalfieldindices, inner2outer, &
-           ioutInfo_G, iTemporal, outer2inner, pupd8, redist2fftwlt, &
+public :: fillPeriodic, foldPeriodic, getinnode, getlocalfieldindices, inner2outer, &
+           ioutInfo_G, iTemporal, maxPeriodicBuff, outer2inner, pupd8, redist2fftwlt, &
            redistbackfft, tTransInfo_G, upd8a, upd8da, updateglobalpow
 
 
@@ -864,6 +864,11 @@ contains
           dadz_i(1:si) = dadz_i(1:si) + dadz_i(sst:sse)
 
 
+        else if (tProcInfo_G%size == 1) then
+
+          call foldPeriodic(dadz_r(1:field%tllen*ntrndsi_G), nz2_G, ntrndsi_G)
+          call foldPeriodic(dadz_i(1:field%tllen*ntrndsi_G), nz2_G, ntrndsi_G)
+
         else
 
 
@@ -1019,7 +1024,14 @@ contains
 
       if (FieldMesh == iPeriodic) then
 
-        if (field%qUnique) then
+        if (tProcInfo_G%size == 1) then
+
+          do ic = 1, field%nComp
+            call fillPeriodic(field%ac_r(1:field%tllen*ntrnds_G,ic), nz2_G, ntrnds_G)
+            call fillPeriodic(field%ac_i(1:field%tllen*ntrnds_G,ic), nz2_G, ntrnds_G)
+          end do
+
+        else if (field%qUnique) then
 
           si = ntrnds_G * (field%bz2PB + 1_ip)
           sst = ((field%tllen - (field%bz2PB + 1_ip) ) * ntrnds_G) + 1_ip
@@ -1628,6 +1640,80 @@ contains
 
 
 
+!> Longest wraparound buffer (bz2PB) the last rank can keep on a periodic mesh.
+!>
+!> With slab decomposition over several ranks, the wraparound exchange pairs
+!> nodes nz2 to nz2+bz2PB on the last rank with nodes 1 to bz2PB+1 on rank 0,
+!> which must own every one of them: bz2PB+1 <= mainlen.
+!>
+!> One rank wraps its own nodes (foldPeriodic), so there any length is correct
+!> and this only bounds the memory. A mesh of a few cells still gets room for
+!> minBuff cells of slippage: nz2 = 2, a single periodic cell, would otherwise
+!> get one. Electrons slipping past the buffer make the field redistribute.
+
+  pure function maxPeriodicBuff(mainlen, nranks) result(maxBuff)
+
+    integer(kind=ip), intent(in) :: mainlen   ! nodes owned by rank 0
+    integer, intent(in) :: nranks
+    integer(kind=ip) :: maxBuff
+
+    integer(kind=ip), parameter :: minBuff = 3_ip
+
+    maxBuff = mainlen - 1_ip
+    if (nranks == 1) maxBuff = max(maxBuff, minBuff)
+
+  end function maxPeriodicBuff
+
+
+!> Add what was deposited in the periodic buffer onto the nodes it repeats, for
+!> a rank holding the whole mesh, then copy the totals back out to the buffer.
+!>
+!> The mesh repeats every nz2-1 nodes, so node nz2 is node 1 again, and so is
+!> node 2*nz2-1 if the buffer reaches it. All copies of a node are summed into
+!> the first, however many there are (UKFELs/Puffin#197).
+
+  pure subroutine foldPeriodic(arr, nz2, ntrans)
+
+    real(kind=wp), contiguous, intent(inout) :: arr(:)
+    integer(kind=ip), intent(in) :: nz2      ! nodes in the whole mesh
+    integer(kind=ip), intent(in) :: ntrans   ! values per z2 node
+
+    integer(kind=ip) :: period, offs, n
+
+    period = (nz2 - 1_ip) * ntrans
+
+    do offs = period, size(arr, kind=ip) - 1_ip, period
+      n = min(period, size(arr, kind=ip) - offs)
+      arr(1:n) = arr(1:n) + arr(offs+1:offs+n)
+    end do
+
+    call fillPeriodic(arr, nz2, ntrans)
+
+  end subroutine foldPeriodic
+
+
+!> Set node nz2 and the periodic buffer from the nodes they repeat, for a rank
+!> holding the whole mesh.
+
+  pure subroutine fillPeriodic(arr, nz2, ntrans)
+
+    real(kind=wp), contiguous, intent(inout) :: arr(:)
+    integer(kind=ip), intent(in) :: nz2      ! nodes in the whole mesh
+    integer(kind=ip), intent(in) :: ntrans   ! values per z2 node
+
+    integer(kind=ip) :: period, offs, n
+
+    period = (nz2 - 1_ip) * ntrans
+
+    do offs = period, size(arr, kind=ip) - 1_ip, period
+      n = min(period, size(arr, kind=ip) - offs)
+      arr(offs+1:offs+n) = arr(1:n)
+    end do
+
+  end subroutine fillPeriodic
+
+
+
   subroutine calcBuff(dz, sEta, sGammaR, sAw, field, pqSq)
 
 ! Subroutine to setup the 'buffer' region
@@ -1778,7 +1864,7 @@ contains
 
 !      maxbz2PB = 1_ip
 
-      if (tProcInfo_G%qRoot) maxbz2PB = field%mainlen - 1_ip
+      if (tProcInfo_G%qRoot) maxbz2PB = maxPeriodicBuff(field%mainlen, tProcInfo_G%size)
 
 !      print*, 'field%bz2PB', field%bz2PB
 
@@ -3240,7 +3326,14 @@ contains
     deallocate(field%ft_ar)
 
 
-    if (fieldMesh == iPeriodic) then
+    if ((fieldMesh == iPeriodic) .and. (tProcInfo_G%size == 1)) then
+
+        do ic = 1, field%nComp
+          call fillPeriodic(field%ac_r(1:field%tllen*ntrnds_G,ic), nz2_G, ntrnds_G)
+          call fillPeriodic(field%ac_i(1:field%tllen*ntrnds_G,ic), nz2_G, ntrnds_G)
+        end do
+
+    else if (fieldMesh == iPeriodic) then
 
       si = (nx_g * ny_g) * (field%bz2PB + 1_ip)
       sst = ((field%tllen - (field%bz2PB+1_ip) ) * (nx_g * ny_g)) + 1_ip

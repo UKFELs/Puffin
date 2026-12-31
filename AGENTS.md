@@ -23,6 +23,8 @@ it, target it, or sync to it for normal work.
 - Build: `make -j4 -C build/`
 - Tests: `ctest --output-on-failure --test-dir build/`
 - Two test suites: `puffin_basic_tests` (unit) and `puffin_e2e_tests`/`puffin_e2e_tests_1d_taper`/`puffin_e2e_tests_3d`/`puffin_e2e_tests_3d_slow` (MPI integration tests)
+- `puffin_e2e_tests_3d_long_redist`/`puffin_e2e_tests_3d_long_redist_1rank` (clara_test with a z2 buffer longer than its periodic mesh, on 2 ranks and 1, against the clara_test golden; `puffin_e2e_tests_serial_3d_long_redist` in a serial build)
+- `puffin_e2e_tests_avg_single_cell` (averaged run on a single-cell periodic mesh, 1 rank or serial, against a 4-cell reference made on 2 ranks)
 - `puffin_e2e_tests_short_redist` (f1main with too short a z2 buffer) and `puffin_e2e_tests_every_redist` (f1main redistributing the parallel field after every step), both on 2 ranks against the f1main golden, and `puffin_e2e_tests_failed_run`/`puffin_failed_run_exit_status` (a run that gives up must return `qOK = .false.`/exit non-zero)
 - Large `sRedistLen`, so that the z2 buffer is clamped at the end of the mesh (UKFELs/Puffin#196): `puffin_e2e_tests_long_redist` (f1main, 2 ranks) and `_long_redist_1rank`, `puffin_e2e_tests_diff_smooth_rs_long_redist` (3D), and `puffin_e2e_tests_pol_helical_lose_back` (clamped only once the undulator starts). Each uses the golden of the deck it is derived from
 - Polarisation and averaged-mode e2e: `puffin_e2e_tests_{pol_helical,pol_elliptical,avg_planar,avg_helical,avg_elliptical}_ends`, one small 1D deck each, all configured from `test/testMPIIntegrationPolarisation.pf.in` (regeneration note there)
@@ -55,8 +57,9 @@ call, add its one-rank meaning to `backends/serial/mpi_serial.f90` too, or the
 serial build stops compiling. See `doc/SERIAL_BUILD.md`.
 
 A serial build runs `puffin_basic_tests`, `puffin_e2e_tests_serial`,
-`puffin_e2e_tests_serial_long_redist` and `puffin_e2e_tests_serial_lose_back`; the
-`@mpitest` suites are built only for a parallel configure.
+`puffin_e2e_tests_serial_long_redist`, `puffin_e2e_tests_serial_lose_back`,
+`puffin_e2e_tests_serial_3d_long_redist` and `puffin_e2e_tests_avg_single_cell`;
+the `@mpitest` suites are built only for a parallel configure.
 
 ### Sandboxed test runs
 

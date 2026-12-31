@@ -1,0 +1,79 @@
+!> Serial-build counterpart of puffin_e2e_tests_3d_long_redist_1rank: the
+!! CLARA single slice with a z2 buffer longer than its periodic mesh, held to
+!! the clara_test reference (UKFELs/Puffin#197). The serial backend, in
+!! puffin/lib/backends/serial/, must give the same answer as real MPI.
+
+module testSerial3DLongRedist
+
+  use pFUnit
+  use puffin_kinds
+  use puffin_mod, only: puffin_main
+  use H5in, only: getMacroparticleCount, readH5BeamDataOntoRootProcess, &
+                  getNX, getNY, getNZ2, readH5FieldDataOntoRootProcess3D, &
+                  getWriteStep
+  implicit none
+
+  ! Index and integration step of the final dump, as in testMPIIntegration3D
+  integer(kind=ip), parameter :: CLARA_FINAL_STEP = 150_ip
+
+  character(len=1024_ip) :: deck = 'inputs/3D/clara_long_redist.in'
+  character(len=1024_ip) :: field_file = 'inputs/3D/clara_long_redist_aperp_6.h5'
+  character(len=1024_ip) :: elec_file = 'inputs/3D/clara_long_redist_electrons_6.h5'
+  character(len=1024_ip) :: expected_field = 'expected/3D/clara_expected_field.h5'
+  character(len=1024_ip) :: expected_elec = 'expected/3D/clara_expected_electrons.h5'
+
+contains
+
+  @test
+  subroutine testSerial3DLongRedistMatchesReference()
+
+    logical :: qOK
+    integer(kind=ip) :: nX, nY, nZ2, nField, nMPs, i, j
+    real(kind=wp), allocatable :: ar(:), ai(:), ar_exp(:), ai_exp(:)
+    real(kind=wp), allocatable :: elec(:,:), elec_exp(:,:)
+
+    call puffin_main(deck, qOK)
+
+    @assertTrue(qOK)
+    @assertEqual(CLARA_FINAL_STEP, getWriteStep(trim(field_file)))
+    @assertEqual(CLARA_FINAL_STEP, getWriteStep(trim(elec_file)))
+
+    nX = getNX(trim(expected_field))
+    nY = getNY(trim(expected_field))
+    nZ2 = getNZ2(trim(expected_field))
+
+    @assertEqual(nX, getNX(trim(field_file)))
+    @assertEqual(nY, getNY(trim(field_file)))
+    @assertEqual(nZ2, getNZ2(trim(field_file)))
+
+    nField = nX * nY * nZ2
+    allocate(ar(nField), ai(nField), ar_exp(nField), ai_exp(nField))
+
+    call readH5FieldDataOntoRootProcess3D(trim(field_file), ar, ai, nX, nY, nZ2)
+    call readH5FieldDataOntoRootProcess3D(trim(expected_field), ar_exp, ai_exp, nX, nY, nZ2)
+
+    @assertEqual(ar_exp, ar, 1e-10_wp)
+    @assertEqual(ai_exp, ai, 1e-10_wp)
+
+    nMPs = getMacroparticleCount(trim(expected_elec))
+    @assertEqual(nMPs, getMacroparticleCount(trim(elec_file)))
+
+    allocate(elec(nMPs, 7), elec_exp(nMPs, 7))
+
+    call readH5BeamDataOntoRootProcess(trim(elec_file), elec(:,1), elec(:,2), &
+      elec(:,3), elec(:,4), elec(:,5), elec(:,6), elec(:,7), nMPs)
+    call readH5BeamDataOntoRootProcess(trim(expected_elec), elec_exp(:,1), elec_exp(:,2), &
+      elec_exp(:,3), elec_exp(:,4), elec_exp(:,5), elec_exp(:,6), elec_exp(:,7), nMPs)
+
+    ! The macroparticle order depends on the parallel layout, so match each
+    ! value to any in the reference, as the parallel tests do.
+
+    do j = 1, 6
+      do i = 1, nMPs
+        @assertTrue(any(abs(elec_exp(:,j) - elec(i,j)) <= 1e-10_wp))
+      end do
+    end do
+
+  end subroutine testSerial3DLongRedistMatchesReference
+
+end module testSerial3DLongRedist

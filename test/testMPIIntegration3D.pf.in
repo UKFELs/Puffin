@@ -1,6 +1,12 @@
 !> 3D MPI integration test: runs a full 3D CLARA single-slice FEL simulation
-!! (5 undulator periods, 2 MPI processes, diffraction enabled) and validates
-!! output against pre-generated golden reference files.
+!! (5 undulator periods, diffraction enabled) and validates output against
+!! pre-generated golden reference files.
+!!
+!! Configured by test/CMakeLists.txt into one test file per case, all held to
+!! the same clara_test reference: clara_test itself on 2 ranks, and
+!! clara_long_redist on 1 and 2. That deck asks for a z2 buffer longer than
+!! the periodic mesh and never re-lays it out by choice, which on 1 rank used
+!! to lose part of the field source (UKFELs/Puffin#197).
 !!
 !! The beam is read from a fixed HDF5 file (clara_electrons_0.h5) rather than
 !! sampled stochastically, so the shot-noise pattern and final state are
@@ -18,8 +24,9 @@
 !!        clara_test_electrons_N.h5  -> test/expected/3D/clara_expected_electrons.h5
 !!        clara_test_integrated_N.h5 -> test/expected/3D/clara_expected_integrated.h5
 !!      where N is CLARA_FINAL_INDEX below (verify after the golden run).
+!!      The references are captured from clara_test on 2 ranks.
 
-module testMPIIntegration3D
+module @CLARA_MODULE@
 
   use pFUnit
   use MPI
@@ -38,12 +45,12 @@ module testMPIIntegration3D
   integer(kind=ip), parameter :: CLARA_FINAL_INDEX = 6_ip
   integer(kind=ip), parameter :: CLARA_FINAL_STEP  = 150_ip
 
-  character(len=1024_IP) :: test_file_1    = 'inputs/3D/clara_test.in'
-  character(len=1024_ip) :: output_file_base = 'inputs/3D/clara_test'
+  character(len=1024_IP) :: test_file_1    = 'inputs/3D/@CLARA_NAME@.in'
+  character(len=1024_ip) :: output_file_base = 'inputs/3D/@CLARA_NAME@'
 
 contains
 
-  @mpitest(npes=[2])
+  @mpitest(npes=[@CLARA_NPES@])
   subroutine testPuffinSimulationCompletes3D(this)
 
     class(MpiTestMethod), intent(inout) :: this
@@ -70,6 +77,7 @@ contains
     print *, 'Testing 3D Puffin simulation completion (CLARA single-slice)...'
 
     call puffin_main(test_file_1, qOK)
+    @AssertTrue(qOK)
 
     write(step_str, '(i0)') CLARA_FINAL_INDEX
 
@@ -184,4 +192,4 @@ contains
 
   end subroutine testPuffinSimulationCompletes3D
 
-end module testMPIIntegration3D
+end module @CLARA_MODULE@

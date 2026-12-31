@@ -26,11 +26,10 @@
 !> that quietly skipped a genuine communication would produce plausible but
 !> wrong physics.
 !>
-!> Self-communication IS supported, because Puffin genuinely uses it. With
-!> periodic field boundaries, rank 0 and rank `size-1` are the same process
-!> when size == 1, so the periodic wrap-around in parafield posts an issend
-!> to itself and then receives it. Those messages are buffered in a small
-!> FIFO below, which is how real MPI copes with the same pattern.
+!> Self-communication IS supported: an issend to ourselves is buffered in a
+!> small FIFO below until it is received, which is how real MPI copes with the
+!> same pattern. The periodic wrap-around in para_field.f90 used to rely on
+!> this; on one rank it now folds the field locally instead.
 !>
 !> Buffer arguments are declared `type(*), dimension(..)` (assumed-type,
 !> assumed-rank) so that one implementation serves every type and rank that
