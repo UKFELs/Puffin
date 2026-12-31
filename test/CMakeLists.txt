@@ -183,11 +183,12 @@ add_pfunit_ctest (puffin_basic_tests
 # one rank. See doc/SERIAL_BUILD.md.
 if (ENABLE_PARALLEL)
 
-  # The basic 1D deck, and the same deck with too short a z2 buffer to begin
-  # with (UKFELs/Puffin#128). Entries are case|module|target|ranks;
-  # see testMPIIntegration.pf.in for why the second runs on one.
+  # The basic 1D deck, the same deck with too short a z2 buffer to begin with
+  # (UKFELs/Puffin#128), and the same deck redistributing the field after every
+  # step (UKFELs/Puffin#189). Entries are case|module|target|ranks.
   foreach(entry "f1main|testMPIIntegration|puffin_e2e_tests|2"
-                "f1main_short_redist|testMPIShortRedist|puffin_e2e_tests_short_redist|1")
+                "f1main_short_redist|testMPIShortRedist|puffin_e2e_tests_short_redist|2"
+                "f1main_every_redist|testMPIEveryRedist|puffin_e2e_tests_every_redist|2")
     string(REPLACE "|" ";" entry "${entry}")
     list(GET entry 0 F1_CASE)
     list(GET entry 1 F1_MODULE)
@@ -309,12 +310,15 @@ if (ENABLE_PARALLEL)
   endforeach()
 
   # 3D diffraction of averaged-mode harmonic bands (UKFELs/Puffin#174).
-  # Entries are case|expect_y_driven: planar and local drive B_x only while
-  # elliptical drives both B_x and B_y in every band (h = 1, 3, 5).
+  # Entries are name|case|expect_y_driven|ranks: planar and local drive B_x only
+  # while elliptical drives both B_x and B_y in every band (h = 1, 3, 5). The
+  # planar case is run again on one rank against the same two-rank golden, so
+  # that it cannot depend on the parallel layout (UKFELs/Puffin#189).
   set(PUFFIN_AVG_HARM_3D_CASES
-    "avg_harm_3d_planar|.false."
-    "avg_harm_3d_elliptical|.true."
-    "avg_harm_3d_local|.false."
+    "avg_harm_3d_planar|avg_harm_3d_planar|.false.|2"
+    "avg_harm_3d_planar_1rank|avg_harm_3d_planar|.false.|1"
+    "avg_harm_3d_elliptical|avg_harm_3d_elliptical|.true.|2"
+    "avg_harm_3d_local|avg_harm_3d_local|.false.|2"
   )
 
   foreach(f avg_harm_3d_beam.in avg_harm_3d_seed_x.in avg_harm_3d_seed_circ.in)
@@ -324,12 +328,14 @@ if (ENABLE_PARALLEL)
 
   foreach(entry IN LISTS PUFFIN_AVG_HARM_3D_CASES)
     string(REPLACE "|" ";" entry "${entry}")
-    list(GET entry 0 AVGHARM_CASE)
-    list(GET entry 1 AVGHARM_EXPECT_Y)
-    set(AVGHARM_MODULE "testAvgHarm3D_${AVGHARM_CASE}")
+    list(GET entry 0 AVGHARM_NAME)
+    list(GET entry 1 AVGHARM_CASE)
+    list(GET entry 2 AVGHARM_EXPECT_Y)
+    list(GET entry 3 AVGHARM_NPES)
+    set(AVGHARM_MODULE "testAvgHarm3D_${AVGHARM_NAME}")
 
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${AVGHARM_CASE}.in"
-                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${AVGHARM_CASE}.in" COPYONLY)
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${AVGHARM_NAME}.in" COPYONLY)
     foreach(kind electrons integrated)
       configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/expected/3D/${AVGHARM_CASE}_expected_${kind}.h5"
@@ -340,10 +346,10 @@ if (ENABLE_PARALLEL)
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegration3DAvgHarm.pf.in"
                    "${CMAKE_CURRENT_BINARY_DIR}/${AVGHARM_MODULE}.pf" @ONLY)
 
-    add_pfunit_ctest (puffin_e2e_tests_${AVGHARM_CASE}
+    add_pfunit_ctest (puffin_e2e_tests_${AVGHARM_NAME}
       TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${AVGHARM_MODULE}.pf"
       LINK_LIBRARIES puffin_mpi
-      MAX_PES 2
+      MAX_PES ${AVGHARM_NPES}
     )
   endforeach()
 

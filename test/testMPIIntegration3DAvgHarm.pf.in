@@ -4,7 +4,8 @@
 !! Each case runs a small 3D averaged-mode deck (41x41x48 temporal envelope
 !! mesh, lambdarPerCell = 1.0, avgHarmonics = 3, 5, qDiffraction = .true.,
 !! 8 periods at 4 steps/period = 32 steps, 2240 deterministic Halton
-!! macroparticles with iMPsZ2PerWave = 14 > 2*5, q_noise = .false., 2 ranks):
+!! macroparticles with iMPsZ2PerWave = 14 > 2*5, q_noise = .false.), on 2 ranks
+!! unless noted:
 !!
 !!   avg_harm_3d_planar      plane-pole undulator, default global diffraction
 !!                           path (global FFTW-MPI transform + spectral
@@ -18,6 +19,13 @@
 !!                           diffraction option (qDiffLocal + qDiffBlend +
 !!                           qSmoothFilter, 6-node halo, real-space absorber
 !!                           AbsorbRealSpace with kRef = |kz2Carrier|).
+!!
+!!   avg_harm_3d_planar_1rank
+!!                           avg_harm_3d_planar on one rank, against the same
+!!                           two-rank golden. The deck is noise-free, so the
+!!                           two must agree to round-off. They did not when
+!!                           diffraction left each rank's copy of its
+!!                           neighbour's nodes out of date (UKFELs/Puffin#189).
 !!
 !! What is compared at the final dump (index 2, step 32):
 !!   1. Every macroparticle (x, y, z2, px, py, gam) to 1e-10 against the
@@ -48,7 +56,7 @@
 !!
 !! This file is a template. test/CMakeLists.txt configures one copy per case,
 !! each built into its own test binary so puffin_main starts from clean
-!! globals. This copy runs @AVGHARM_CASE@.
+!! globals. This copy runs @AVGHARM_NAME@.
 
 module @AVGHARM_MODULE@
 
@@ -76,7 +84,8 @@ module @AVGHARM_MODULE@
 
   real(kind=wp), parameter :: tol = 1.0e-10_wp
 
-  character(len=*), parameter :: caseName = '@AVGHARM_CASE@'
+  character(len=*), parameter :: caseName = '@AVGHARM_CASE@'   ! names the goldens
+  character(len=*), parameter :: runName  = '@AVGHARM_NAME@'   ! names the deck and its output
   logical, parameter :: qExpectY = @AVGHARM_EXPECT_Y@
   character(len=5), parameter :: COMP_LABELS(N_COMP) = &
     ['h1_Bx', 'h1_By', 'h3_Bx', 'h3_By', 'h5_Bx', 'h5_By']
@@ -96,44 +105,44 @@ contains
 
     select case (trim(name))
     case ('avg_harm_3d_planar')
-      ref(:, 1) = [ 3.55098249346094130E+000_wp, 5.65695740162392511E+001_wp, &
-                    5.64401661728198523E+000_wp, 2.89205443163155551E-001_wp, &
-                    1.50807503161504020E+000_wp ]
-      ref(:, 3) = [ 7.68965920488250687E-002_wp, 1.43151389202317042E-001_wp, &
-                    7.86325551439666191E-005_wp, 1.09161965600200928E-003_wp, &
-                    2.54828073904555903E-005_wp ]
-      ref(:, 5) = [ 2.35233997775030311E-002_wp, 2.91016091659608810E-002_wp, &
-                    3.98081260767927273E-006_wp, 2.29250968298268948E-004_wp, &
-                    1.40851673496230214E-006_wp ]
+      ref(:, 1) = [ 3.55097103949892601E+000_wp, 5.65695794791370190E+001_wp, &
+                    5.64401745124978937E+000_wp, 2.89205443128168704E-001_wp, &
+                    1.50807515573523454E+000_wp ]
+      ref(:, 3) = [ 7.68969883211214761E-002_wp, 1.43151739019543922E-001_wp, &
+                    7.86332531150852107E-005_wp, 1.09163496922136003E-003_wp, &
+                    2.54829459633513971E-005_wp ]
+      ref(:, 5) = [ 2.35235170736668234E-002_wp, 2.91017172067529924E-002_wp, &
+                    3.98085707893807525E-006_wp, 2.29259195334646700E-004_wp, &
+                    1.40852502654740657E-006_wp ]
     case ('avg_harm_3d_elliptical')
-      ref(:, 1) = [ 3.54731688307475679E+000_wp, 5.66277721204927147E+001_wp, &
-                    5.64938014945825007E+000_wp, 2.89205378103025046E-001_wp, &
-                    1.50938797608454101E+000_wp ]
-      ref(:, 2) = [ 5.58599077111848388E+001_wp, 3.32117556983547813E+000_wp, &
-                    5.58447083538508693E+000_wp, 2.89205510319176573E-001_wp, &
-                    1.49166057413557773E+000_wp ]
-      ref(:, 3) = [ 5.66112714417775775E-002_wp, 1.05812563869547877E-001_wp, &
-                    4.29825745435464087E-005_wp, 8.15661494324845782E-004_wp, &
-                    1.38439524134594400E-005_wp ]
-      ref(:, 4) = [ 6.29805347717263542E-002_wp, 3.36955468761915775E-002_wp, &
-                    1.52284917744604861E-005_wp, 4.85488425655058954E-004_wp, &
-                    4.90439211122904605E-006_wp ]
-      ref(:, 5) = [ 1.22275426213977207E-002_wp, 1.51923676386892231E-002_wp, &
-                    1.08358410637509079E-006_wp, 1.20332216553104834E-004_wp, &
-                    3.81485445099565551E-007_wp ]
-      ref(:, 6) = [ 9.22409407326469158E-003_wp, 7.42397269827839608E-003_wp, &
-                    3.99465279775282153E-007_wp, 7.30624823299642982E-005_wp, &
-                    1.40620938248986803E-007_wp ]
+      ref(:, 1) = [ 3.54729753457159269E+000_wp, 5.66277803448276202E+001_wp, &
+                    5.64938144636361983E+000_wp, 2.89205378048227602E-001_wp, &
+                    1.50938816073780502E+000_wp ]
+      ref(:, 2) = [ 5.58599123083927154E+001_wp, 3.32116459823538346E+000_wp, &
+                    5.58447154249729660E+000_wp, 2.89205510288418288E-001_wp, &
+                    1.49166067528716328E+000_wp ]
+      ref(:, 3) = [ 5.66116961984124076E-002_wp, 1.05812983022338783E-001_wp, &
+                    4.29831752428406295E-005_wp, 8.15676546758637377E-004_wp, &
+                    1.38440684223960228E-005_wp ]
+      ref(:, 4) = [ 6.29807842440129190E-002_wp, 3.36957996950645114E-002_wp, &
+                    1.52287046081114900E-005_wp, 4.85497385250328102E-004_wp, &
+                    4.90443321076375773E-006_wp ]
+      ref(:, 5) = [ 1.22276346487923647E-002_wp, 1.51924588356425923E-002_wp, &
+                    1.08360321279685630E-006_wp, 1.20339135440986566E-004_wp, &
+                    3.81488907880180962E-007_wp ]
+      ref(:, 6) = [ 9.22414944028504546E-003_wp, 7.42402857440999184E-003_wp, &
+                    3.99472323519711119E-007_wp, 7.30666832795158071E-005_wp, &
+                    1.40622214652319166E-007_wp ]
     case ('avg_harm_3d_local')
-      ref(:, 1) = [ 3.08701501007793722E+000_wp, 4.58485073046594636E+001_wp, &
-                    3.88136389127238779E+000_wp, 2.45474939202111053E-001_wp, &
-                    9.77988849568276919E-001_wp ]
-      ref(:, 3) = [ 7.67423420885388341E-002_wp, 1.42324753534542603E-001_wp, &
-                    7.79417796246795571E-005_wp, 1.09163388161711531E-003_wp, &
-                    2.52729219592036238E-005_wp ]
-      ref(:, 5) = [ 2.34692975811133589E-002_wp, 2.89998140198087367E-002_wp, &
-                    3.96067918540090856E-006_wp, 2.29235765545434360E-004_wp, &
-                    1.40214069972448044E-006_wp ]
+      ref(:, 1) = [ 3.08700340690650776E+000_wp, 4.58485126485184935E+001_wp, &
+                    3.88136466550640380E+000_wp, 2.45474939221054539E-001_wp, &
+                    9.77988963667589140E-001_wp ]
+      ref(:, 3) = [ 7.67427349723178998E-002_wp, 1.42325101435168910E-001_wp, &
+                    7.79424697318438828E-005_wp, 1.09164915537020572E-003_wp, &
+                    2.52730587010817492E-005_wp ]
+      ref(:, 5) = [ 2.34694140062604341E-002_wp, 2.89999216126116781E-002_wp, &
+                    3.96072323622168975E-006_wp, 2.29243961073059257E-004_wp, &
+                    1.40214888789239546E-006_wp ]
     case default
       error stop 'Unknown avg_harm_3d case name'
     end select
@@ -141,7 +150,7 @@ contains
   end subroutine getGoldenBandMetrics
 
 
-  @mpitest(npes=[2])
+  @mpitest(npes=[@AVGHARM_NPES@])
   subroutine testAvgHarm3DCase(this)
 
     class(MpiTestMethod), intent(inout) :: this
@@ -160,8 +169,8 @@ contains
     real(kind=wp) :: xv, yv, sumAbsR, sumAbsI, intens, maxAmp, r2Mom
     real(kind=wp) :: ref(5, N_COMP), got(5, N_COMP)
 
-    deck = 'inputs/3D/' // caseName // '.in'
-    outBase = 'inputs/3D/' // caseName
+    deck = 'inputs/3D/' // runName // '.in'
+    outBase = 'inputs/3D/' // runName
 
     call puffin_main(deck, qOK)
     @assertTrue(qOK)

@@ -34,7 +34,7 @@ contains
    subroutine upd8aEnv(Ar, Ai, field)
 
       real(kind=wp), contiguous, intent(inout) :: Ar(:,:), Ai(:,:)
-      type(tFieldValues), intent(inout) :: field
+      type(tFieldValues), intent(in) :: field
 
       integer(kind=ip) :: ie
 
@@ -59,6 +59,15 @@ contains
    end subroutine inner2OuterEnv
 
 
+!> Load the inner mesh from the outer one, buffer included.
+!>
+!> The outer mesh is only up to date on the nodes each rank owns, fz2 to ez2.
+!> A field relayout leaves its buffer, ez2+1 to bz2, at zero, and a
+!> diffraction step leaves it as it was before the step. Electrons between ez2
+!> and bz2 are driven by the buffer from the first RK4 stage of the next step,
+!> which is before rk4par first exchanges it, so it has to be fetched from the
+!> ranks owning those nodes here (UKFELs/Puffin#189).
+
    subroutine outer2InnerEnv(inner_r, inner_i, field)
 
       real(kind=wp), contiguous, intent(out) :: inner_r(:,:), inner_i(:,:)
@@ -69,6 +78,8 @@ contains
       do ie = 1, size(inner_r, 2)
         call outer2Inner(inner_r(:,ie), inner_i(:,ie), field, ie)
       end do
+
+      call upd8aEnv(inner_r, inner_i, field)
 
    end subroutine outer2InnerEnv
 
