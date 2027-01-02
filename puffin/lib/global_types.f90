@@ -60,6 +60,16 @@ type :: tFieldMesh
     ! 1D vs 3D flag
     logical :: is_1d
     logical :: equal_xy_spacing
+
+    ! Cylindrical / radial (r, m) transverse grid (UKFELs/Puffin#202)
+    logical :: is_radial = .false.
+    integer(kind=ip) :: nr = 0_ip
+    integer(kind=ip) :: max_azim_mode = 0_ip
+    integer(kind=ip) :: n_modes = 1_ip
+    integer(kind=ip) :: radial_diff_method = 1_ip
+    real(kind=wp) :: r_max = 0.0_wp
+    real(kind=wp) :: radial_stretch = 1.0_wp
+    real(kind=wp), allocatable :: r_centers(:), r_faces(:), r_area(:)
 end type tFieldMesh
 
 ! ============================================================================

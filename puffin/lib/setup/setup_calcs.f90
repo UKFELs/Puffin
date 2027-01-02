@@ -30,7 +30,9 @@ USE Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, ntrnds_G, ntrndsi_G,
   sKBetaYSF_G, mf, diffStep, sStepSize, nSteps, sRedistLen_G, iRedistStp_G, tArrayE, tArrayA, &
   tArrayZ, ioutInfo_G, qElectronsEvolve_G, qFieldEvolve_G, qElectronFieldCoupling_G, &
   qDiffraction_G, qFocussing_G, qDump_G, qResume_G, qMod_G, qOneD_G, qAveraged_G, &
-  sLambdarPerCell_G, iAvgHarmonics_G
+  sLambdarPerCell_G, iAvgHarmonics_G, qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, nspinDR, &
+  sFModelLengthR_G, r_c_G
+use RadialGrid, only: projectGaussianSeedRadial
 USE simple_electron_gen, only: generate_simple_beam, shuntbeam
 USE gMPsFromDists, only: getmps
 use avwrite, only: getcurrnpts, linspace
@@ -110,29 +112,21 @@ SUBROUTINE passToGlobals(rho, aw, gamr, lam_w, iNN, &
     NY_G  = iNN(iY_CG)
     NZ2_G = iNN(iZ2_CG)
 
-    ntrnds_G = NX_G * NY_G
+    if (qRadial_G) then
+      ntrnds_G = NR_G * nModes_G
+      ntrndsi_G = nspinDR * nModes_G
+    else
+      ntrnds_G = NX_G * NY_G
+      ntrndsi_G = nspinDX * nspinDY
+    end if
 
     ata_G = 2.0_wp * pi * sFSigX * sFSigY
 
-!    nspinDX = 31_ip
-!    nspinDY = 31_ip
+    IF (qRadial_G) THEN
 
-!    if ( mod(nx_g, 2) .ne. mod(nspinDX, 2) ) then
-!
-!      nspinDX =  nspinDX + 1
-!
-!    end if
-!
-!    if ( mod(ny_g, 2) .ne. mod(nspinDY, 2) ) then
-!
-!      nspinDY =  nspinDY + 1
-!
-!    end if
+       iNodesPerElement_G = 4_IP
 
-
-    ntrndsi_G = nspinDX * nspinDY
-
-    IF (NX_G == 1 .AND. NY_G == 1) THEN
+    ELSE IF (NX_G == 1 .AND. NY_G == 1) THEN
 
        iNodesPerElement_G = 2_IP
 
@@ -697,6 +691,9 @@ subroutine scaleParams(sEleSig, sLenEPulse, sSigEdge, &
     call scaleX(sFieldModelLength(iX_CG), frame%gain_length, frame%cooperation_length)
     call scaleX(sFieldModelLength(iY_CG), frame%gain_length, frame%cooperation_length)
     call scaleT(sFieldModelLength(iZ2_CG), frame%cooperation_length)
+    if (qRadial_G .and. sFModelLengthR_G > 0.0_wp) then
+      call scaleX(sFModelLengthR_G, frame%gain_length, frame%cooperation_length)
+    end if
 
     call scaleX(sLengthofElm(iX_CG), frame%gain_length, frame%cooperation_length)
     call scaleX(sLengthofElm(iY_CG), frame%gain_length, frame%cooperation_length)
@@ -1325,7 +1322,25 @@ SUBROUTINE PopMacroElectrons(qSimple, fname, sQe, NE, noise, Z, LenEPulse, &
     if (qSimple) DEALLOCATE(RealE)
 
 
-    if ( (nspinDX<0) .or. (nspinDY<0) ) then
+    if (qRadial_G) then
+      if (nspinDR < 0_ip) then
+        if ((tProcInfo_G%qRoot) .and. (ioutInfo_G > 1)) then
+          print*, ""
+          print*, "----------------"
+          print*, "Getting inner radial node set for MPI communication"
+        end if
+
+        call getInNode(flags)
+
+        if ((tProcInfo_G%qRoot) .and. (ioutInfo_G > 1)) then
+          print*, "inner nr = ", nspinDR
+          print*, "nModes = ", nModes_G
+          print*, "inner ntransnodes = ", ntrndsi_G
+        end if
+      else
+        ntrndsi_G = nspinDR * nModes_G
+      end if
+    else if ( (nspinDX<0) .or. (nspinDY<0) ) then
       if ((tProcInfo_G%qRoot) .and. (ioutInfo_G > 1)) then
         print*, ""
         print*, ""
@@ -1497,12 +1512,12 @@ SUBROUTINE getSeed(NN,sig,cen,magx,magy,qFT,qRnd, &
                    z2nds(:), &
                    xenv(:), yenv(:), &
                    z2env(:), oscx(:), &
-                   oscy(:)
+                   oscy(:), renv(:,:)
 
   REAL(KIND=WP) :: lx, ly, z2sl, z2el
   REAL(KIND=WP) :: magxl, magyl
 
-  INTEGER(KIND=IP) :: ind1, ind2, ind3, gind, nz2l
+  INTEGER(KIND=IP) :: ind1, ind2, ind3, gind, nz2l, im, ir
 
 
 !     Sample length of the field in each dimension
@@ -1641,17 +1656,38 @@ SUBROUTINE getSeed(NN,sig,cen,magx,magy,qFT,qRnd, &
 
 !     Full 3D field
 
-  do ind1 = 1, nz2l
-    do ind2 = 1,NN(iY_CG)
-      do ind3 = 1,NN(iX_CG)
+  if (qRadial_G) then
 
-        gind = ind3 + NN(iX_CG)*(ind2-1) + NN(iX_CG)*NN(iY_CG)*(ind1-1)
-        xfield(gind) = magxl * xenv(ind3) * yenv(ind2) * oscx(ind1)
-        yfield(gind) = magyl * xenv(ind3) * yenv(ind2) * oscy(ind1)
+    allocate(renv(NR_G, nModes_G))
+    call projectGaussianSeedRadial(r_c_G, NR_G, iMaxAzimMode_G, sig(iX_CG), sig(iY_CG), renv)
 
+    do ind1 = 1_ip, nz2l
+      do im = 1_ip, nModes_G
+        do ir = 1_ip, NR_G
+          gind = ir + NR_G * (im - 1_ip) + NR_G * nModes_G * (ind1 - 1_ip)
+          xfield(gind) = magxl * renv(ir, im) * oscx(ind1)
+          yfield(gind) = magyl * renv(ir, im) * oscy(ind1)
+        end do
       end do
     end do
-  end do
+
+    deallocate(renv)
+
+  else
+
+    do ind1 = 1, nz2l
+      do ind2 = 1,NN(iY_CG)
+        do ind3 = 1,NN(iX_CG)
+
+          gind = ind3 + NN(iX_CG)*(ind2-1) + NN(iX_CG)*NN(iY_CG)*(ind1-1)
+          xfield(gind) = magxl * xenv(ind3) * yenv(ind2) * oscx(ind1)
+          yfield(gind) = magyl * xenv(ind3) * yenv(ind2) * oscy(ind1)
+
+        end do
+      end do
+    end do
+
+  end if
 
 
 deallocate(xnds, ynds, &

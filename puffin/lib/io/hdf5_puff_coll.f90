@@ -24,7 +24,9 @@ use hdf5, only: h5aclose_f, h5acreate_f, h5awrite_f, h5close_f, h5dclose_f, h5dc
 use globals, only: NX_G, NY_G, NZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, sLengthOfElmZ2_G, &
   fieldMesh, iPeriodic, sperwaves_G, npts_I_G, s_chi_bar_G, procelectrons_G, iNumberElectrons_G, &
   iGloNumElectrons_G, npk_bar_G, sElX_G, sElY_G, sElZ2_G, sElPX_G, sElPY_G, sElGam_G, &
-  zFileName_G, qOneD_G
+  zFileName_G, qOneD_G, qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, iRadialDiffMethod_G, &
+  sRadialStretch_G, sFModelLengthR_G, r_c_G, r_f_G, r_area_G
+use RadialGrid, only: modeIndexToM
 use puffin_mpiInfo, only: tProcInfo_G
 use lattice, only: log_error, tErrorLog_G
 USE puffin_constants, only: pi, m_e, q_e
@@ -393,8 +395,13 @@ contains
 
     if (numSpatialDims == 3) then
 
-        limdata(1)=-0.5_wp*NX_G*sLengthOfElmX_G
-        limdata(2)=-0.5_wp*NY_G*sLengthOfElmY_G
+        if (qRadial_G) then
+            limdata(1) = -sFModelLengthR_G
+            limdata(2) = -sFModelLengthR_G
+        else
+            limdata(1)=-0.5_wp*NX_G*sLengthOfElmX_G
+            limdata(2)=-0.5_wp*NY_G*sLengthOfElmY_G
+        end if
         limdata(3)=0.0_wp
 
     else
@@ -413,8 +420,13 @@ contains
 !    Print*,'hdf5_puff:outputH5BeamFiles(upper bounds attribute created)'
     if (numSpatialDims == 3) then
 
-        limdata(1)=0.5*NX_G*sLengthOfElmX_G
-        limdata(2)=0.5*NY_G*sLengthOfElmY_G
+        if (qRadial_G) then
+            limdata(1) = sFModelLengthR_G
+            limdata(2) = sFModelLengthR_G
+        else
+            limdata(1)=0.5*NX_G*sLengthOfElmX_G
+            limdata(2)=0.5*NY_G*sLengthOfElmY_G
+        end if
         limdata(3) = real((NZ2_G-1),kind=wp)*sLengthOfElmZ2_G
 
     else
@@ -575,6 +587,12 @@ contains
         fdims = [2,2,NZ2_G,2*ctx%field%nComp] ! Dataset dimensions
         doffset = [0,0,(nlo-1),component]
         dsize = [1,1,nhi-nlo+1,1]
+      else if (qRadial_G) then
+        numSpatialDims=3
+        dims = [NR_G,nModes_G,nlonglength,1]
+        fdims = [NR_G,nModes_G,NZ2_G,2*ctx%field%nComp]
+        doffset = [0,0,(nlo-1),component]
+        dsize = [NR_G,nModes_G,nlonglength,1]
       else
         numSpatialDims=3
         dims = [nx_g,ny_g,nlonglength,1] ! Dataset dimensions
@@ -582,15 +600,6 @@ contains
         doffset = [0,0,(nlo-1),component]
 !      dsize = (/nx_g,ny_g,nhi-nlo+1,1/)
         dsize = [nx_g,ny_g,nlonglength,1]
-
-!        numSpatialDims=3
-!        dims = (/nlonglength,ny_g,nx_g,1/) ! Dataset dimensions
-!        fdims = (/NZ2_G,ny_g,nx_g,2/) ! Dataset dimensions
-!        doffset = (/(nlo-1),0,0,component/)
-!!      dsize = (/nx_g,ny_g,nhi-nlo+1,1/)
-!        dsize = (/nlonglength,ny_g,nx_g,1/)
-
-
       end if
 !    print *,IntegerToString(size(rawdata)) // " vs " // &
 !      trim(adjustl(IntegerToString(Nx_g*ny_g*nlonglength))) // &
@@ -867,7 +876,16 @@ contains
           CALL addH5StringAttribute(dset_id,"vsTimeGroup",timegrpname,aspace_id)
           CALL addH5StringAttribute(dset_id,"vsLimits",limgrpname,aspace_id)
           CALL addH5StringAttribute(dset_id,"vsMesh",meshScaledGrpname,aspace_id)
-          CALL addH5StringAttribute(dset_id,"vsAxisLabels","xbar,ybar,z2bar",aspace_id)
+          if (qRadial_G) then
+            CALL addH5StringAttribute(dset_id,"vsAxisLabels","rbar,m,z2bar",aspace_id)
+            CALL addH5StringAttribute(dset_id,"meshGeometry","cylindrical",aspace_id)
+            CALL addH5IntegerAttribute(dset_id,"nRadialNodes",NR_G,aspace_id)
+            CALL addH5IntegerAttribute(dset_id,"maxAzimMode",iMaxAzimMode_G,aspace_id)
+            CALL addH5IntegerAttribute(dset_id,"radialDiffMethod",iRadialDiffMethod_G,aspace_id)
+            CALL addH5FloatAttribute(dset_id,"radialStretch",sRadialStretch_G,aspace_id)
+          else
+            CALL addH5StringAttribute(dset_id,"vsAxisLabels","xbar,ybar,z2bar",aspace_id)
+          end if
           CALL h5dclose_f(dset_id, error)
 ! Time Group
           CALL writeH5TimeGroup(file_id, timegrpname, time, &
@@ -883,6 +901,16 @@ contains
               ub(1)=0.5*NX_G*sLengthOfElmX_G
               ub(2)=0.5*NY_G*sLengthOfElmY_G
               ub(3)=NZ2_G*sLengthOfElmZ2_G
+
+          else if (qRadial_G) then
+
+              lb(1)=0.0_WP
+              lb(2)=real(-iMaxAzimMode_G, kind=wp)
+              lb(3)=0.0_WP
+
+              ub(1)=NZ2_G*sLengthOfElmZ2_G
+              ub(2)=real(iMaxAzimMode_G, kind=wp)
+              ub(3)=sFModelLengthR_G
 
           else
 
@@ -900,6 +928,10 @@ contains
 
           if (qONED_G) then
             CALL write3DuniformMesh(file_id,meshScaledGrpname,lb,ub,[1,1,NZ2_G-1])
+          else if (qRadial_G) then
+            CALL write3DuniformMesh(file_id,meshScaledGrpname,lb,ub, &
+                                    [NZ2_G-1, max(1_ip, nModes_G-1_ip), NR_G-1_ip])
+            call writeRadialGridDatasets(file_id, r_c_G, r_f_G, r_area_G, NR_G, iMaxAzimMode_G)
           else
             CALL write3DuniformMesh(file_id,meshScaledGrpname,lb,ub,[NZ2_G-1,ny_g-1,nx_g-1])
           end if
@@ -915,6 +947,57 @@ contains
 !    end if
 
   end subroutine outputH5Field3DSD
+
+
+!> Write 1D cylindrical grid metadata datasets (/r_grid, /r_faces, /r_area,
+!> /m_modes) into an open field HDF5 file on rank 0 so post-processing tools
+!> can reconstruct (x, y) fields and per-mode power directly.
+
+  subroutine writeRadialGridDatasets(file_id, rCenters, rFaces, rArea, nr, mMax)
+
+    integer(HID_T), intent(in) :: file_id
+    real(kind=wp), intent(in) :: rCenters(nr), rFaces(0:nr), rArea(nr)
+    integer(kind=ip), intent(in) :: nr, mMax
+
+    integer(kind=ip) :: nModes, im
+    integer(kind=ip), allocatable :: mVals(:)
+    integer(HID_T) :: space_id, dset_id
+    integer(HSIZE_T) :: dims1(1)
+    integer :: error
+
+    nModes = 2_ip * mMax + 1_ip
+    allocate(mVals(nModes))
+    do im = 1_ip, nModes
+      mVals(im) = modeIndexToM(im, mMax)
+    end do
+
+    dims1(1) = int(nr, kind=HSIZE_T)
+    call h5screate_simple_f(1, dims1, space_id, error)
+    call h5dcreate_f(file_id, "r_grid", H5T_NATIVE_DOUBLE, space_id, dset_id, error)
+    call h5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, rCenters, dims1, error)
+    call h5dclose_f(dset_id, error)
+    call h5dcreate_f(file_id, "r_area", H5T_NATIVE_DOUBLE, space_id, dset_id, error)
+    call h5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, rArea, dims1, error)
+    call h5dclose_f(dset_id, error)
+    call h5sclose_f(space_id, error)
+
+    dims1(1) = int(nr + 1_ip, kind=HSIZE_T)
+    call h5screate_simple_f(1, dims1, space_id, error)
+    call h5dcreate_f(file_id, "r_faces", H5T_NATIVE_DOUBLE, space_id, dset_id, error)
+    call h5dwrite_f(dset_id, H5T_NATIVE_DOUBLE, rFaces, dims1, error)
+    call h5dclose_f(dset_id, error)
+    call h5sclose_f(space_id, error)
+
+    dims1(1) = int(nModes, kind=HSIZE_T)
+    call h5screate_simple_f(1, dims1, space_id, error)
+    call h5dcreate_f(file_id, "m_modes", H5T_NATIVE_INTEGER, space_id, dset_id, error)
+    call h5dwrite_f(dset_id, H5T_NATIVE_INTEGER, mVals, dims1, error)
+    call h5dclose_f(dset_id, error)
+    call h5sclose_f(space_id, error)
+
+    deallocate(mVals)
+
+  end subroutine writeRadialGridDatasets
 
 
 

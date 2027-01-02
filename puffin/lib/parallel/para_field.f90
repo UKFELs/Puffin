@@ -15,7 +15,8 @@ use puffin_kinds, only: WP, IPL, IP
 use globals, only: NX_G, NY_G, NZ2_G, ntrnds_G, ntrndsi_G, nspinDX, nspinDY, sLengthOfElmX_G, &
   sLengthOfElmY_G, sLengthOfElmZ2_G, fieldMesh, iTemporal, iPeriodic, s_chi_bar_G, &
   procelectrons_G, iNumberElectrons_G, sElX_G, sElY_G, sElZ2_G, sElPX_G, sElPY_G, sElGam_G, &
-  ioutInfo_G, pi
+  ioutInfo_G, pi, qRadial_G, NR_G, nModes_G, nspinDR, r_c_G, iRadialCoreNodes_G, sRadialDr0_G
+use RadialGrid, only: locateRadialCell
 use ParallelSetUp, only: MPI_INT_HIGH, stopcode, gather1a, getgatharrs
 use puffin_mpiInfo, only: tProcInfo_G
 use puffin_fftwInfo, only: tTransInfo_G
@@ -917,6 +918,8 @@ contains
 
             dadz_r(1:si) = dadz_r(1:si) + Abounds
 
+            deallocate(Abounds)
+
           end if
 
 
@@ -929,6 +932,8 @@ contains
           end if
 
           if (tProcInfo_G%rank == 0) then
+
+            allocate(Abounds(si))
 
             call mpi_recv( Abounds, si, mpi_double_precision, &
                       tProcInfo_G%size-1_ip, 0, tProcInfo_G%comm, &
@@ -1107,9 +1112,8 @@ contains
       real(kind=wp), contiguous, intent(inout) :: ac_rl(:), ac_il(:)
       type(tFieldValues), intent(in) :: field
 
-      integer(kind=ip) :: req, error, ij, si, sst, sse
+      integer(kind=ip) :: error, ij, si, sst, sse
       integer :: statr(MPI_STATUS_SIZE)
-      integer :: sendstat(MPI_STATUS_SIZE)
 
 !     One request per outstanding issend - a single scalar handle would
 !     be overwritten by each iteration, leaking every request but the last.
@@ -1333,8 +1337,22 @@ contains
     type(tFieldValues), intent(inout) :: field
     integer(kind=ip), intent(in) :: ic   ! which field component
 
-    integer(kind=ip) :: iz, ssti, ssei, iy, sst, sse
+    integer(kind=ip) :: iz, ssti, ssei, iy, sst, sse, im
     integer(kind=ip) :: nxout, nyout ! should be made global and calculated
+
+    if (qRadial_G) then
+      do iz = field%fz2, field%bz2
+        do im = 1_ip, nModes_G
+          sst  = (iz - field%fz2) * ntrnds_G  + NR_G    * (im - 1_ip) + 1_ip
+          sse  = sst + nspinDR - 1_ip
+          ssti = (iz - field%fz2) * ntrndsi_G + nspinDR * (im - 1_ip) + 1_ip
+          ssei = ssti + nspinDR - 1_ip
+          field%ac_r(sst:sse, ic) = inner_ra(ssti:ssei)
+          field%ac_i(sst:sse, ic) = inner_ia(ssti:ssei)
+        end do
+      end do
+      return
+    end if
 
     nxout = (nx_g - nspindx)/2
     nyout = (ny_g - nspindy)/2
@@ -1377,8 +1395,22 @@ contains
     type(tFieldValues), intent(in) :: field
     integer(kind=ip), intent(in) :: ic   ! which field component
 
-    integer(kind=ip) :: iz, sst, sse, ssti, ssei
+    integer(kind=ip) :: iz, sst, sse, ssti, ssei, im
     integer(kind=ip) :: nxout, nyout, iy ! should be made global and calculated
+
+    if (qRadial_G) then
+      do iz = field%fz2, field%bz2
+        do im = 1_ip, nModes_G
+          sst  = (iz - field%fz2) * ntrnds_G  + NR_G    * (im - 1_ip) + 1_ip
+          sse  = sst + nspinDR - 1_ip
+          ssti = (iz - field%fz2) * ntrndsi_G + nspinDR * (im - 1_ip) + 1_ip
+          ssei = ssti + nspinDR - 1_ip
+          inner_ra(ssti:ssei) = field%ac_r(sst:sse, ic)
+          inner_ia(ssti:ssei) = field%ac_i(sst:sse, ic)
+        end do
+      end do
+      return
+    end if
 
     nxout = (nx_g - nspindx)/2
     nyout = (ny_g - nspindy)/2
@@ -1412,13 +1444,47 @@ contains
 
   type(tSimulationFlags), intent(inout) :: flags
 
-  real(kind=wp) :: sminx, smaxx, sminy, smaxy
-  integer(kind=ip) :: iminx, imaxx, iminy, imaxy, &
+  real(kind=wp) :: sminx, smaxx, sminy, smaxy, rmax
+  integer(kind=ip) :: iminx, imaxx, iminy, imaxy, irMax, &
                       inBuf
 
   integer :: error
 
   inBuf = 3_ip
+
+  if (qRadial_G) then
+
+    if (iNumberElectrons_G > 0_ipl) then
+      rmax = sqrt(maxval(sElX_G**2 + sElY_G**2))
+      if (rmax >= r_c_G(NR_G)) then
+        print*, "ERROR, radial grid not large enough for electron beam"
+        print*, "max electron radius = ", rmax, " >= r_c(NR) = ", r_c_G(NR_G)
+        call StopCode()
+      end if
+      if (rmax < r_c_G(1)) then
+        irMax = 1_ip
+      else
+        irMax = locateRadialCell(rmax, r_c_G, iRadialCoreNodes_G, sRadialDr0_G, NR_G) + 1_ip
+      end if
+      nspinDR = min(NR_G, irMax + inBuf)
+    else
+      nspinDR = min(NR_G, 2_ip)
+    end if
+
+    call mpi_allreduce(MPI_IN_PLACE, nspinDR, 1, mpi_integer, &
+                       mpi_max, tProcInfo_G%comm, error)
+
+    if (nspinDR > NR_G) then
+      print*, "ERROR, radial grid not large enough"
+      print*, "nspinDR = ", nspinDR, " > NR_G = ", NR_G
+      call StopCode()
+    end if
+
+    ntrndsi_G = nspinDR * nModes_G
+    flags%inner_xy_ok = .true.
+    return
+
+  end if
 
   if (iNumberElectrons_G > 0_ipl) then
 
@@ -1743,7 +1809,7 @@ contains
     integer(kind=ip) :: yip, ij, bz2_globm, ctrecvs, cpolap, dum_recvs, &
                         maxbz2PB, bz2last
     integer(kind=ip), allocatable :: drecar(:)
-    integer :: error, req, nsnd_hs
+    integer :: error, nsnd_hs
     integer(kind=ip) :: izero_hs
 
 !   One request per outstanding issend - a single scalar handle would
@@ -1752,7 +1818,6 @@ contains
     integer, allocatable :: reqs(:), sendstats(:,:)
 
     integer :: statr(MPI_STATUS_SIZE)
-    integer :: sendstat(MPI_STATUS_SIZE)
 
     ! get buffer location
 
@@ -2628,150 +2693,6 @@ contains
 
 
 
-  subroutine redist2new(old_dist, new_dist, field_old, field_new)
-
-
-! Subroutine to redistribute the field values in field_old
-! to field_new. The layout of the field in field_old is
-! described in old_dist, and the layout of the new field
-! is described in new_dist.
-
-    ! inputs
-
-    integer(kind=ip), intent(in) :: old_dist(:,:), new_dist(:,:)
-    real(kind=wp), intent(inout) :: field_old(:), field_new(:)
-
-    ! local
-
-    integer(kind=ip) :: iproc_s, iproc_r
-    integer(kind=ip) :: st_ind_new, ed_ind_new, &
-                        st_ind_old, ed_ind_old, &
-                        nbase, obase
-    integer(kind=ip), allocatable :: send_ptrs(:,:)
-
-    integer :: error, req
-    integer :: statr(MPI_STATUS_SIZE)
-
-
-
-    allocate(send_ptrs(tProcInfo_G%size, 3))
-
-    ! calc overlaps from MPI process 'iproc_s',
-    ! then loop round, if size_olap>0 then if
-    ! rank==iproc_s send, else if rank==iproc_r
-    ! recv, unless iproc_r==iproc_s then just
-    ! direct assignment
-
-
-!    if (tProcInfo_G%qroot) print*, 'NOW, for new dist described by ', new_dist,'....', &
-!                               ' and old dist of ', old_dist
-
-    do iproc_s = 0, tProcInfo_G%size-1   !  maybe do iproc_s = rank, rank-1 (looped round....)
-
-      call golaps(old_dist(iproc_s+1,2), old_dist(iproc_s+1,3), new_dist, send_ptrs)
-
-!      if (tProcInfo_G%qroot) print*, 'olaps are ', send_ptrs, 'for old nodes ', &
-!          old_dist(iproc_s+1,2), 'to', old_dist(iproc_s+1,3)
-
-!      call mpi_barrier(tProcInfo_G%comm, error)
-
-      do iproc_r = 0, tProcInfo_G%size-1
-
-        if (send_ptrs(iproc_r+1,1) > 0 ) then
-
-          if ((tProcInfo_G%rank == iproc_r) .and. (iproc_r == iproc_s) ) then
-
-            ! assign directly
-
-            obase = old_dist(iproc_r+1, 2) - 1
-            nbase = new_dist(iproc_r+1, 2) - 1
-
-            st_ind_new = send_ptrs(iproc_r+1, 2) - nbase
-            st_ind_new = (st_ind_new - 1)* ntrnds_G + 1
-
-            ed_ind_new = send_ptrs(iproc_r+1, 3) - nbase
-            ed_ind_new = ed_ind_new * ntrnds_G
-
-            st_ind_old = send_ptrs(iproc_r+1, 2) - obase
-            st_ind_old = (st_ind_old - 1) * ntrnds_G + 1
-
-            ed_ind_old = send_ptrs(iproc_r+1, 3) - obase
-            ed_ind_old = ed_ind_old * ntrnds_G
-
-
-!            print*, 'AD st_ind_old = ', st_ind_old, ed_ind_old
-!            print*, 'AD st_ind_new = ', st_ind_new, ed_ind_new
-
-            field_new(st_ind_new:ed_ind_new) = field_old(st_ind_old:ed_ind_old)
-
-          else
-
-            obase = old_dist(iproc_s+1, 2) - 1
-            nbase = new_dist(iproc_r+1, 2) - 1
-
-            st_ind_new = send_ptrs(iproc_r+1, 2) - nbase
-            st_ind_new = (st_ind_new - 1)* ntrnds_G + 1
-
-            ed_ind_new = send_ptrs(iproc_r+1, 3) - nbase
-            ed_ind_new = ed_ind_new * ntrnds_G
-
-            st_ind_old = send_ptrs(iproc_r+1, 2) - obase
-            st_ind_old = (st_ind_old - 1) * ntrnds_G + 1
-
-            ed_ind_old = send_ptrs(iproc_r+1, 3) - obase
-            ed_ind_old = ed_ind_old * ntrnds_G
-
-
-            if (tProcInfo_G%rank == iproc_s) then
-
-!              print*, 'SD st_ind_old = ', st_ind_old, ed_ind_old, size(field_old), &
-!              send_ptrs(iproc_r+1,1)
-
-              call mpi_issend(field_old(st_ind_old:ed_ind_old), &
-                          send_ptrs(iproc_r+1,1)*ntrnds_G, &
-                          mpi_double_precision, iproc_r, 0, tProcInfo_G%comm, req, error)
-
-!              print*, 'SENDING', field_old(st_ind_old:ed_ind_old)
-
-            else if (tProcInfo_G%rank == iproc_r) then
-
-!              print*, 'SD st_ind_new = ', st_ind_new, ed_ind_new, size(field_new), &
-!                           send_ptrs(iproc_r+1,1)
-
-              call mpi_recv(field_new(st_ind_new:ed_ind_new), &
-                            send_ptrs(iproc_r+1,1)*ntrnds_G, &
-                            mpi_double_precision, iproc_s, 0, tProcInfo_G%comm, statr, error)
-
-!              print*, 'RECIEVED', field_new(st_ind_new:ed_ind_new)
-
-            end if
-
-            !if (tProcInfo_G%rank == iproc_s) call mpi_wait( req,sendstat,error )
-  !          call mpi_barrier(tProcInfo_G%comm, error)
-
-   !         call mpi_finalize(error)
-   !         stop
-
-
-          end if
-
-        end if
-
-      end do
-
-!    if (tProcInfo_G%rank == iproc_s) call mpi_wait( req,sendstat,error )
-
-    end do
-
-    deallocate(send_ptrs)
-
-    call mpi_barrier(tProcInfo_G%comm, error)
-
-   end subroutine redist2new
-
-
-
-
   subroutine setupLayoutArrs(len, st_ind, ed_ind, arr)
 
 !
@@ -3335,9 +3256,9 @@ contains
 
     else if (fieldMesh == iPeriodic) then
 
-      si = (nx_g * ny_g) * (field%bz2PB + 1_ip)
-      sst = ((field%tllen - (field%bz2PB+1_ip) ) * (nx_g * ny_g)) + 1_ip
-      sse = field%tllen * (nx_g * ny_g)
+      si = ntrnds_G * (field%bz2PB + 1_ip)
+      sst = ((field%tllen - (field%bz2PB+1_ip) ) * ntrnds_G) + 1_ip
+      sse = field%tllen * ntrnds_G
 
 !     One wraparound exchange per field component.
 

@@ -20,7 +20,10 @@ use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, 
                    qAveraged_G, sLambdarPerCell_G, iInputType_G, iGenHom_G, iReadH5_G, &
                    iReadMASP_G, &
                    iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
-                   qSmoothFilter, sperwaves_G, qOneD_G, qDiffLocal, iDiffHalo
+                   qSmoothFilter, sperwaves_G, qOneD_G, qDiffLocal, iDiffHalo, &
+                   qRadial_G, NR_G, iMaxAzimMode_G, iRadialBoundNodes_G, iRadialDiffMethod_G, &
+                   iRadialCNSubsteps_G, sRadialStretch_G, iRadialCoreNodes_G, nspinDR
+use RadialGrid, only: iRadialDiffCN_CG, iRadialDiffDHT_CG
 use puffin_mpiInfo, only: tProcInfo_G
 use particleFunctions, only: iTopHatDistribution_CG, gaussian
 use grids, only: getinttypes
@@ -33,7 +36,7 @@ implicit none (type, external)
 private
 
 public :: checkparameters, chkAveraged, chkAvgLattice, chkAvgMesh, getAvgBandGap, chkSmoothFilter, &
-          noDiffFilterCutoff, chkDiffHalo, chkTransBoundary, minTransNodes
+          noDiffFilterCutoff, chkDiffHalo, chkTransBoundary, minTransNodes, chkRadial
 
 
 contains
@@ -98,8 +101,13 @@ subroutine CheckParameters(sLenEPulse,iNumElectrons,nbeams,&
 
   call stpFSampleLens(iNodes,sWigglerLength,sLengthOfElm,qSwitches(iOneD_CG),qOKL)
 
-  call chkTransBoundary(iNodes, qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
-  if (.NOT. qOKL) goto 1000
+  if (qRadial_G) then
+    call chkRadial(qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qSwitches(iResume_CG), qOKL)
+    if (.NOT. qOKL) goto 1000
+  else
+    call chkTransBoundary(iNodes, qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
+    if (.NOT. qOKL) goto 1000
+  end if
 
   call chkAveraged(qSwitches(iResume_CG), iNodes(iZ2_CG), freqf, sSigE, mag, qOKL, &
                    qOneD=qSwitches(iOneD_CG))
@@ -546,6 +554,155 @@ pure integer(kind=ip) function minTransNodes(nBound)
   minTransNodes = 2_ip * nBound + 1_ip
 
 end function minTransNodes
+
+
+!> Validate inputs for the cylindrical / radial transverse grid (qRadial).
+!> Rejects incompatible options (1D, resume, Cartesian HDF5 field load),
+!> invalid radial parameters, meshes too narrow for the radial absorbing
+!> boundary, and the scaffolded DHT solver until it is implemented.
+
+subroutine chkRadial(qOneD, qDiffraction, qResumeIn, qOK)
+
+  logical, intent(in) :: qOneD, qDiffraction, qResumeIn
+  logical, intent(out) :: qOK
+
+  qOK = .true.
+  if (.not. qRadial_G) return
+
+  if (qOneD) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: qRadial = .true. cannot be used with qOneD = .true.."
+    end if
+    call log_error("qRadial = .true. is incompatible with qOneD = .true..", tErrorLog_G)
+    return
+  end if
+
+  if (qResumeIn) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: qRadial = .true. does not yet support resuming from a dump (qResume)."
+    end if
+    call log_error("qRadial = .true. does not yet support qResume.", tErrorLog_G)
+    return
+  end if
+
+  if (iFieldSeedType_G == iReadH5Field_G) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: qRadial = .true. cannot read a Cartesian HDF5 field_file."
+    end if
+    call log_error("qRadial = .true. cannot read a Cartesian HDF5 field_file.", tErrorLog_G)
+    return
+  end if
+
+  if (NR_G < 3_ip) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a)", " ERROR: iNumNodesR = ", NR_G, " must be at least 3."
+    end if
+    call log_error("iNumNodesR must be at least 3 when qRadial = .true..", tErrorLog_G)
+    return
+  end if
+
+  if (iMaxAzimMode_G < 0_ip) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a)", " ERROR: iMaxAzimMode = ", iMaxAzimMode_G, " must be >= 0."
+    end if
+    call log_error("iMaxAzimMode must be >= 0 when qRadial = .true..", tErrorLog_G)
+    return
+  end if
+
+  if (sRadialStretch_G < 1.0_wp) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,f0.4,a)", " ERROR: sRadialStretch = ", sRadialStretch_G, " must be >= 1.0."
+    end if
+    call log_error("sRadialStretch must be >= 1.0 when qRadial = .true..", tErrorLog_G)
+    return
+  end if
+
+  if (iRadialBoundNodes_G < 0_ip) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a)", " ERROR: iRadialBoundNodes = ", iRadialBoundNodes_G, " must be >= 0."
+    end if
+    call log_error("iRadialBoundNodes must be >= 0.", tErrorLog_G)
+    return
+  end if
+
+  if (iRadialCNSubsteps_G < 0_ip) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a)", " ERROR: iRadialCNSubsteps = ", iRadialCNSubsteps_G, " must be >= 0."
+    end if
+    call log_error("iRadialCNSubsteps must be >= 0.", tErrorLog_G)
+    return
+  end if
+
+  if (iRadialCoreNodes_G == 0_ip) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: iRadialCoreNodes must be > 0 (or < 0 for automatic)."
+    end if
+    call log_error("iRadialCoreNodes must be > 0 or < 0 (automatic).", tErrorLog_G)
+    return
+  end if
+
+  if (nspinDR >= 0_ip .and. (nspinDR < 2_ip .or. nspinDR > NR_G)) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a,i0,a)", " ERROR: nspinDR = ", nspinDR, &
+            " must be < 0 (automatic) or between 2 and iNumNodesR (", NR_G, ")."
+    end if
+    call log_error("nspinDR must be < 0 (automatic) or in [2, iNumNodesR].", tErrorLog_G)
+    return
+  end if
+
+  if (qDiffraction .and. (NR_G <= iRadialBoundNodes_G + 2_ip)) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a,i0,a)", " ERROR: iNumNodesR = ", NR_G, &
+            " is too small for iRadialBoundNodes = ", iRadialBoundNodes_G, &
+            " (need iNumNodesR >= iRadialBoundNodes + 3)."
+    end if
+    call log_error("Radial mesh too narrow for the absorbing boundary layer.", tErrorLog_G)
+    return
+  end if
+
+  if (qAveraged_G .and. &
+      any((iAvgHarmonics_G > 0_ip) .and. (mod(iAvgHarmonics_G, 2_ip) == 0_ip))) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: qRadial = .true. does not yet support even harmonics in averaged mode."
+    end if
+    call log_error("qRadial = .true. does not yet support even averaged harmonics.", tErrorLog_G)
+    return
+  end if
+
+  select case (iRadialDiffMethod_G)
+  case (iRadialDiffCN_CG)
+    ! Crank-Nicolson finite-difference solver: supported
+  case (iRadialDiffDHT_CG)
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: iRadialDiffMethod = 2 (Discrete Hankel Transform) is scaffolded"
+      print "(a)", "   for a follow-up to UKFELs/Puffin#202 and is not yet implemented."
+      print "(a)", "   Use iRadialDiffMethod = 1 (Crank-Nicolson) for now."
+    end if
+    call log_error("iRadialDiffMethod = 2 (DHT) is not yet implemented; use 1 (Crank-Nicolson).", &
+                   tErrorLog_G)
+  case default
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a)", " ERROR: unknown iRadialDiffMethod = ", iRadialDiffMethod_G, &
+            " (valid values: 1 = Crank-Nicolson, 2 = DHT [planned])."
+    end if
+    call log_error("Unknown iRadialDiffMethod.", tErrorLog_G)
+  end select
+
+end subroutine chkRadial
 
 
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!

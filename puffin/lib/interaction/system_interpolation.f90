@@ -24,13 +24,14 @@ module FiElec
 
 use puffin_kinds, only: WP, IPL, IP
 use globals, only: NZ2_G, ntrndsi_G, nspinDX, nspinDY, fieldMesh, iTemporal, s_chi_bar_G, &
-  procelectrons_G
+  procelectrons_G, nspinDR, iMaxAzimMode_G, iRadialCoreNodes_G, sRadialDr0_G, r_c_G, r_area_G
+use RadialGrid, only: locateRadialCell
 use GlobalTypes, only: tSimulationFlags, tFieldValues
 
 implicit none (type, external)
 private
 
-public :: getinteract_3d, getinteract_3d_slope
+public :: getinteract_3d, getinteract_3d_slope, getinteract_cyl, getinteract_cyl_kernel
 
 
 contains
@@ -546,5 +547,304 @@ logical :: qAtomic
 !$OMP END DO
 
 end subroutine getInteract_3D_slope_kernel
+
+
+!> Interpolate the cylindrical / azimuthal-mode field A_m(r, z2) to the
+!> Cartesian macroparticles and scatter their source term back onto the same
+!> radial-azimuthal nodes, for one field envelope.
+!>
+!> Particles stay in Cartesian (x, y, px, py); (r, cos phi, sin phi) and
+!> higher harmonics exp(+-i m phi) are evaluated on the fly with zero trig
+!> calls via scalar angle-addition recurrence. Scatter divides by the exact
+!> annular cell volume A_cell(j) * dz2, making gather and scatter exact
+!> discrete adjoints for energy conservation on both uniform and stretched
+!> radial grids.
+
+subroutine getInteract_Cyl(sx, sy, sz2, sAr, sAi, sDADzr, sDADzi, &
+                           spr, spi, sgam, seta, flags, field)
+
+use rhs_vars, only: dz2, sp2, sField4ElecReal, sField4ElecImag
+
+real(kind=wp), contiguous, intent(in) :: sx(:), sy(:), sz2(:)
+real(kind=wp), contiguous, intent(in) :: sAr(:), sAi(:)
+real(kind=wp), contiguous, intent(inout) :: sDADzr(:), sDADzi(:)
+real(kind=wp), contiguous, intent(in) :: spr(:), spi(:), sgam(:)
+real(kind=wp), intent(in) :: seta
+type(tSimulationFlags), intent(inout) :: flags
+type(tFieldValues), intent(in) :: field
+
+  call getInteract_Cyl_kernel(sx, sy, sz2, sAr, sAi, sDADzr, sDADzi, &
+                              sField4ElecReal, sField4ElecImag, &
+                              spr, spi, sgam, seta, s_chi_bar_G, sp2, &
+                              r_c_G, r_area_G, iRadialCoreNodes_G, sRadialDr0_G, &
+                              dz2, nspinDR, iMaxAzimMode_G, ntrndsi_G, NZ2_G, &
+                              field%fz2, field%bz2, (fieldMesh == iTemporal), &
+                              procelectrons_G(1), flags)
+
+end subroutine getInteract_Cyl
+
+
+!> Inner loop of getInteract_Cyl. Exposed for direct unit testing of discrete
+!> energy conservation and multi-mode gather/scatter symmetry.
+
+subroutine getInteract_Cyl_kernel(sx, sy, sz2, sAr, sAi, sDADzr, sDADzi, &
+                                  sFr, sFi, spr, spi, sgam, seta, &
+                                  s_chi_bar, sp2, rCenters, rArea, nCore, dr0, &
+                                  dz2, nspinDR_in, mMax, ntrndsi, nz2, fz2, bz2, &
+                                  qTemporal, nLocalElecs, flags)
+
+!$ use omp_lib, only: omp_get_num_threads
+
+real(kind=wp), contiguous, intent(in) :: sx(:), sy(:), sz2(:)
+real(kind=wp), contiguous, intent(in) :: sAr(:), sAi(:)
+real(kind=wp), contiguous, intent(inout) :: sDADzr(:), sDADzi(:)
+real(kind=wp), contiguous, intent(inout) :: sFr(:), sFi(:)
+real(kind=wp), contiguous, intent(in) :: spr(:), spi(:), sgam(:)
+real(kind=wp), intent(in) :: seta
+real(kind=wp), contiguous, intent(in) :: s_chi_bar(:), sp2(:)
+real(kind=wp), contiguous, intent(in) :: rCenters(:), rArea(:)
+integer(kind=ip), intent(in) :: nCore, nspinDR_in, mMax, ntrndsi, nz2, fz2, bz2
+real(kind=wp), intent(in) :: dr0, dz2
+logical, intent(in) :: qTemporal
+integer(kind=ipl), intent(in) :: nLocalElecs
+type(tSimulationFlags), intent(inout) :: flags
+
+integer(kind=ipl) :: i
+integer(kind=ip) :: ir, z2node, iz0, m, im, imPos, imNeg
+integer(kind=ip) :: p1, p2, p3, p4
+real(kind=wp) :: r, c1, s1, cCur, sCur, cNext, locz2, z2_in1, z2_in2
+real(kind=wp) :: tAxis, r_in1, r_in2, w1, w2, w3, w4
+real(kind=wp) :: fr, fi, amr, ami, srcScale, sr, si, smr, smi
+real(kind=wp) :: invV1, invV2
+logical :: qAtomic, qNearAxis
+
+  qAtomic = .false.
+!$ qAtomic = (omp_get_num_threads() > 1)
+
+!$OMP DO PRIVATE(ir, z2node, iz0, m, im, imPos, imNeg, p1, p2, p3, p4, &
+!$OMP r, c1, s1, cCur, sCur, cNext, locz2, z2_in1, z2_in2, &
+!$OMP tAxis, r_in1, r_in2, w1, w2, w3, w4, fr, fi, amr, ami, &
+!$OMP srcScale, sr, si, smr, smi, invV1, invV2, qNearAxis)
+  do i = 1_ipl, nLocalElecs
+
+    r = sqrt(sx(i)*sx(i) + sy(i)*sy(i))
+
+    z2node = floor(sz2(i) / dz2, kind=ip) + 1_ip
+    locz2 = sz2(i) - real(z2node - 1_ip, kind=wp) * dz2
+    z2_in2 = locz2 / dz2
+    z2_in1 = 1.0_wp - z2_in2
+
+    if (qTemporal) then
+      if (z2node >= nz2) then
+        print*, "Z2 coord is too large!! with node:", z2node, &
+                " and pos ", sz2(i)
+        STOP
+      end if
+    end if
+
+    if (r >= rCenters(nspinDR_in)) then
+      flags%inner_xy_ok = .false.
+      flags%parallel_arrays_ok = .false.
+      cycle
+    end if
+
+    if (z2node >= bz2) then
+      flags%parallel_arrays_ok = .false.
+      cycle
+    end if
+
+    iz0 = z2node - fz2
+
+    if (r < rCenters(1)) then
+      qNearAxis = .true.
+      ir = 1_ip
+      tAxis = r / rCenters(1)
+      r_in1 = 1.0_wp
+      r_in2 = 0.0_wp
+      invV1 = 1.0_wp / (rArea(1) * dz2)
+      invV2 = 0.0_wp
+    else
+      qNearAxis = .false.
+      ir = locateRadialCell(r, rCenters, nCore, dr0, nspinDR_in)
+      r_in2 = (r - rCenters(ir)) / (rCenters(ir + 1_ip) - rCenters(ir))
+      r_in1 = 1.0_wp - r_in2
+      invV1 = 1.0_wp / (rArea(ir) * dz2)
+      invV2 = 1.0_wp / (rArea(ir + 1_ip) * dz2)
+    end if
+
+    srcScale = s_chi_bar(i) * (1.0_wp + seta * sp2(i)) / sgam(i)
+    sr = srcScale * spr(i)
+    si = srcScale * spi(i)
+
+!   --- Mode m = 0 (cos = 1, sin = 0; weight on node 1 is 1 near axis) ---
+
+    im = mMax + 1_ip
+    p1 = ir + nspinDR_in * (im - 1_ip) + ntrndsi * iz0
+    p3 = p1 + ntrndsi
+
+    if (qNearAxis) then
+      w1 = z2_in1
+      w2 = 0.0_wp
+      w3 = z2_in2
+      w4 = 0.0_wp
+      fr = w1 * sAr(p1) + w3 * sAr(p3)
+      fi = w1 * sAi(p1) + w3 * sAi(p3)
+      call scatterPair2(sDADzr, sDADzi, p1, p3, w1 * invV1, w3 * invV1, sr, si, qAtomic)
+    else
+      p2 = p1 + 1_ip
+      p4 = p3 + 1_ip
+      w1 = r_in1 * z2_in1
+      w2 = r_in2 * z2_in1
+      w3 = r_in1 * z2_in2
+      w4 = r_in2 * z2_in2
+      fr = w1 * sAr(p1) + w2 * sAr(p2) + w3 * sAr(p3) + w4 * sAr(p4)
+      fi = w1 * sAi(p1) + w2 * sAi(p2) + w3 * sAi(p3) + w4 * sAi(p4)
+      call scatterPair4(sDADzr, sDADzi, p1, p2, p3, p4, &
+                        w1 * invV1, w2 * invV2, w3 * invV1, w4 * invV2, sr, si, qAtomic)
+    end if
+
+!   --- Higher azimuthal modes m = +-1 .. +-mMax via scalar recurrence ---
+
+    if (mMax >= 1_ip) then
+      if (r > 0.0_wp) then
+        c1 = sx(i) / r
+        s1 = sy(i) / r
+      else
+        c1 = 1.0_wp
+        s1 = 0.0_wp
+      end if
+
+      cCur = 1.0_wp
+      sCur = 0.0_wp
+
+      do m = 1_ip, mMax
+        cNext = cCur * c1 - sCur * s1
+        sCur  = sCur * c1 + cCur * s1
+        cCur  = cNext
+
+        imPos = mMax + 1_ip + m
+        imNeg = mMax + 1_ip - m
+
+        ! +m mode: exp(+i m phi) = (cCur, +sCur), conj = (cCur, -sCur)
+        p1 = ir + nspinDR_in * (imPos - 1_ip) + ntrndsi * iz0
+        p3 = p1 + ntrndsi
+        smr =  sr * cCur + si * sCur
+        smi = -sr * sCur + si * cCur
+        if (qNearAxis) then
+          w1 = tAxis * z2_in1
+          w3 = tAxis * z2_in2
+          amr = w1 * sAr(p1) + w3 * sAr(p3)
+          ami = w1 * sAi(p1) + w3 * sAi(p3)
+          call scatterPair2(sDADzr, sDADzi, p1, p3, w1 * invV1, w3 * invV1, smr, smi, qAtomic)
+        else
+          p2 = p1 + 1_ip
+          p4 = p3 + 1_ip
+          amr = w1 * sAr(p1) + w2 * sAr(p2) + w3 * sAr(p3) + w4 * sAr(p4)
+          ami = w1 * sAi(p1) + w2 * sAi(p2) + w3 * sAi(p3) + w4 * sAi(p4)
+          call scatterPair4(sDADzr, sDADzi, p1, p2, p3, p4, &
+                            w1 * invV1, w2 * invV2, w3 * invV1, w4 * invV2, smr, smi, qAtomic)
+        end if
+        fr = fr + amr * cCur - ami * sCur
+        fi = fi + amr * sCur + ami * cCur
+
+        ! -m mode: exp(-i m phi) = (cCur, -sCur), conj = (cCur, +sCur)
+        p1 = ir + nspinDR_in * (imNeg - 1_ip) + ntrndsi * iz0
+        p3 = p1 + ntrndsi
+        smr = sr * cCur - si * sCur
+        smi = sr * sCur + si * cCur
+        if (qNearAxis) then
+          amr = w1 * sAr(p1) + w3 * sAr(p3)
+          ami = w1 * sAi(p1) + w3 * sAi(p3)
+          call scatterPair2(sDADzr, sDADzi, p1, p3, w1 * invV1, w3 * invV1, smr, smi, qAtomic)
+        else
+          p2 = p1 + 1_ip
+          p4 = p3 + 1_ip
+          amr = w1 * sAr(p1) + w2 * sAr(p2) + w3 * sAr(p3) + w4 * sAr(p4)
+          ami = w1 * sAi(p1) + w2 * sAi(p2) + w3 * sAi(p3) + w4 * sAi(p4)
+          call scatterPair4(sDADzr, sDADzi, p1, p2, p3, p4, &
+                            w1 * invV1, w2 * invV2, w3 * invV1, w4 * invV2, smr, smi, qAtomic)
+        end if
+        fr = fr + amr * cCur + ami * sCur
+        fi = fi - amr * sCur + ami * cCur
+      end do
+    end if
+
+    sFr(i) = fr
+    sFi(i) = fi
+
+  end do
+!$OMP END DO
+
+end subroutine getInteract_Cyl_kernel
+
+
+!> Scatter a complex source (smr, smi) onto 2 (near-axis) field nodes, with
+!> !$OMP ATOMIC only when more than one OpenMP thread is active.
+
+subroutine scatterPair2(sDADzr, sDADzi, p1, p3, c1, c3, smr, smi, qAtomic)
+
+  real(kind=wp), contiguous, intent(inout) :: sDADzr(:), sDADzi(:)
+  integer(kind=ip), intent(in) :: p1, p3
+  real(kind=wp), intent(in) :: c1, c3, smr, smi
+  logical, intent(in) :: qAtomic
+
+  if (qAtomic) then
+    !$OMP ATOMIC
+    sDADzr(p1) = sDADzr(p1) + c1 * smr
+    !$OMP ATOMIC
+    sDADzr(p3) = sDADzr(p3) + c3 * smr
+    !$OMP ATOMIC
+    sDADzi(p1) = sDADzi(p1) + c1 * smi
+    !$OMP ATOMIC
+    sDADzi(p3) = sDADzi(p3) + c3 * smi
+  else
+    sDADzr(p1) = sDADzr(p1) + c1 * smr
+    sDADzr(p3) = sDADzr(p3) + c3 * smr
+    sDADzi(p1) = sDADzi(p1) + c1 * smi
+    sDADzi(p3) = sDADzi(p3) + c3 * smi
+  end if
+
+end subroutine scatterPair2
+
+
+!> Scatter a complex source (smr, smi) onto 4 (r, z2) field nodes, with
+!> !$OMP ATOMIC only when more than one OpenMP thread is active.
+
+subroutine scatterPair4(sDADzr, sDADzi, p1, p2, p3, p4, c1, c2, c3, c4, smr, smi, qAtomic)
+
+  real(kind=wp), contiguous, intent(inout) :: sDADzr(:), sDADzi(:)
+  integer(kind=ip), intent(in) :: p1, p2, p3, p4
+  real(kind=wp), intent(in) :: c1, c2, c3, c4, smr, smi
+  logical, intent(in) :: qAtomic
+
+  if (qAtomic) then
+    !$OMP ATOMIC
+    sDADzr(p1) = sDADzr(p1) + c1 * smr
+    !$OMP ATOMIC
+    sDADzr(p2) = sDADzr(p2) + c2 * smr
+    !$OMP ATOMIC
+    sDADzr(p3) = sDADzr(p3) + c3 * smr
+    !$OMP ATOMIC
+    sDADzr(p4) = sDADzr(p4) + c4 * smr
+    !$OMP ATOMIC
+    sDADzi(p1) = sDADzi(p1) + c1 * smi
+    !$OMP ATOMIC
+    sDADzi(p2) = sDADzi(p2) + c2 * smi
+    !$OMP ATOMIC
+    sDADzi(p3) = sDADzi(p3) + c3 * smi
+    !$OMP ATOMIC
+    sDADzi(p4) = sDADzi(p4) + c4 * smi
+  else
+    sDADzr(p1) = sDADzr(p1) + c1 * smr
+    sDADzr(p2) = sDADzr(p2) + c2 * smr
+    sDADzr(p3) = sDADzr(p3) + c3 * smr
+    sDADzr(p4) = sDADzr(p4) + c4 * smr
+    sDADzi(p1) = sDADzi(p1) + c1 * smi
+    sDADzi(p2) = sDADzi(p2) + c2 * smi
+    sDADzi(p3) = sDADzi(p3) + c3 * smi
+    sDADzi(p4) = sDADzi(p4) + c4 * smi
+  end if
+
+end subroutine scatterPair4
 
 end module FiElec

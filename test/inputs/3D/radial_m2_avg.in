@@ -1,0 +1,41 @@
+!!!!!!!!!!!!!!  radial_m2_avg: cylindrical M=2 stretched + averaged harmonics  !!!!!!!!!!!!!!
+!!
+!!  Exercises multi-mode azimuthal decomposition (M = 2 -> 5 modes: m = -2..+2),
+!!  geometrically stretched radial grid (sRadialStretch = 1.06), period-averaged
+!!  mode with 3rd and 5th harmonic bands, and planepole undulator ellipticity.
+!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+&MDATA
+ qOneD                  = .false.
+ qRadial                = .true.
+ iNumNodesR             = 32
+ iMaxAzimMode           = 2
+ sRadialStretch         = 1.06
+ iRadialCoreNodes       = 12
+ iRadialBoundNodes      = 12
+ iRadialDiffMethod      = 1
+ qDiffraction           = .true.
+ q_noise                = .false.
+ qUndEnds               = .false.
+ qFMesh_G               = .false.
+ sFModelLengthR         = 8.0
+ sFModelLengthZ2        = 5.9
+ zundType               = 'planepole'
+ srho                   = 0.01
+ sux                    = 1.0
+ suy                    = 1.0
+ saw                    = 1.0
+ sgamma_r               = 100.0
+ lambda_w               = 0.04
+ stepsPerPeriod         = 4
+ nPeriods               = 8
+ beam_file              = 'inputs/3D/avg_harm_3d_beam.in'
+ seed_file              = 'inputs/3D/avg_harm_3d_seed_x.in'
+ iWriteNthSteps         = 32
+ iWriteIntNthSteps      = 32
+ qAveraged              = .true.
+ lambdarPerCell         = 1.0
+ avgHarmonics           = 3, 5
+ qMeasure               = .false.
+ /

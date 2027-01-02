@@ -1,0 +1,48 @@
+!!!!!!!!!!!!!!  radial_m0_periodic: cylindrical M=0 on periodic 3D mesh  !!!!!!!!!!!!!!
+!!
+!!  Based on clara_test.in (periodic single-slice 3D planepole, deterministic H5 beam),
+!!  exercising qRadial = .true. with fieldMesh == iPeriodic across 2 MPI ranks:
+!!  NZ2_G - 1 batched 1D z2 FFT, ffact = NZ2_G - 1, periodic buffer wraparound in
+!!  redistbackFFT, and radial-only boundary absorption.
+!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+&MDATA
+ qScaled                = .false.
+ qOneD                  = .false.
+ qRadial                = .true.
+ iNumNodesR             = 32
+ iMaxAzimMode           = 0
+ sFModelLengthR         = 0.0016677689533916075
+ iRadialBoundNodes      = 8
+ iRadialDiffMethod      = 1
+ qFieldEvolve           = .true.
+ qElectronsEvolve       = .true.
+ qElectronFieldCoupling = .true.
+ qFocussing             = .false.
+ qDiffraction           = .true.
+ qUndEnds               = .true.
+ qFMesh_G               = .false.
+ beam_file              = 'inputs/3D/beam_file_h5.in'
+ meshType               = 1
+ sElectronThreshold     = 0.05
+ nodesPerLambdar        = 21
+ sFModelLengthZ2        = 3.329781820520314e-16
+ sperwaves              = 1.0
+ sFiltFrac              = 0.3
+ sDiffFrac              = 1.0
+ sBeta                  = 1.0
+ seed_file              = 'inputs/3D/seed_file.in'
+ srho                   = 0.005
+ saw                    = 1.0121809
+ sgamma_r               = 456.40
+ lambda_w               = 0.0275
+ zundType               = 'planepole'
+ stepsPerPeriod         = 30
+ nPeriods               = 2
+ sZ0                    = 0.0
+ iWriteNthSteps         = 60
+ iWriteIntNthSteps      = 30
+ sRedistLen             = 0.25
+ iRedistStp             = 10
+ /

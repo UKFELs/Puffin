@@ -1,0 +1,39 @@
+!!!!!!!!!!!!!!  radial_m0_local: cylindrical M=0 qDiffLocal + CN  !!!!!!!!!!!!!!
+!!
+!!  Identical to radial_m0_global.in, with qDiffLocal = .true. and iDiffHalo = 54
+!!  (exact one-period extended block on 2 ranks). Must reproduce radial_m0_global
+!!  to round-off, proving cylindrical halo exchange, 1D batched local FFT, and
+!!  radial CN match the global cylindrical path identically.
+!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+&MDATA
+ qOneD                  = .false.
+ qRadial                = .true.
+ iNumNodesR             = 36
+ iMaxAzimMode           = 0
+ iRadialBoundNodes      = 16
+ iRadialDiffMethod      = 1
+ nodesPerLambdar        = 9
+ sFModelLengthX         = 30.0
+ sFModelLengthY         = 30.0
+ sFModelLengthZ2        = 1.87
+ iRedNodesX             = 11
+ iRedNodesY             = 11
+ zundType               = 'helical'
+ qSmoothFilter          = .true.
+ qDiffLocal             = .true.
+ iDiffHalo              = 54
+ srho                   = 0.00555
+ sgamma_r               = 700.0
+ saw                    = 1.0
+ lambda_w               = 0.025
+ stepsPerPeriod         = 30
+ nPeriods               = 3
+ seed_file              = 'inputs/3D/diff_cse_seed.in'
+ beam_file              = 'inputs/3D/diff_cse_beam.in'
+ iWriteNthSteps         = 90
+ iWriteIntNthSteps      = 30
+ iRandSeed              = 20260810
+ qMeasure               = .false.
+ /

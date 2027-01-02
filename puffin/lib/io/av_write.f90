@@ -17,7 +17,8 @@ module avwrite
    use globals, only: NX_G, NY_G, NZ2_G, ntrnds_G, sLengthOfElmX_G, sLengthOfElmY_G, &
      sLengthOfElmZ2_G, fieldMesh, iPeriodic, x_ax_G, y_ax_G, npts_I_G, s_chi_bar_G, &
      iNumberElectrons_G, npk_bar_G, ata_G, sElX_G, sElY_G, sElZ2_G, sElPX_G, sElPY_G, sElGam_G, &
-     qOneD_G, pi, c, q_e
+     qOneD_G, qRadial_G, NR_G, nModes_G, r_area_G, pi, c, q_e
+   use RadialGrid, only: radialSlicePower
    use functions, only: linspace
    use ParallelSetUp, only: sum2rootarr
    use parafield, only: updateglobalpow
@@ -159,6 +160,8 @@ contains
       real(kind=wp) :: lx, &
          ly
 
+      if (qRadial_G) return
+
       if (allocated(x_ax_G)) then
          deallocate(x_ax_G)
       end if
@@ -201,7 +204,9 @@ contains
 
       power = 0.0_wp     ! init
 
-      if ((NX_G == 1_IP) .and. (NY_G == 1_IP)) then
+      if (qRadial_G) then
+         call fPower_Radial(rfield, ifield, r_area_G, NR_G, nModes_G, power)
+      else if ((NX_G == 1_IP) .and. (NY_G == 1_IP)) then
          call fPower_1D(rfield, ifield, power)
       else
          call fPower_3D(rfield,ifield,x_ax_G,y_ax_G,power)
@@ -281,6 +286,32 @@ contains
       deallocate(intens,intens2)
 
    end subroutine fPower_3D
+
+
+!> Compute temporal power on the cylindrical / radial (r, m) mesh using
+!> Parseval's theorem: P(z2) = sum_{m,j} A_cell(j) * (Re^2 + Im^2).
+
+   subroutine fPower_Radial(rfield, ifield, rArea, nr, nModes, power)
+
+      real(kind=wp), intent(in) :: rfield(:), ifield(:), rArea(:)
+      integer(kind=ip), intent(in) :: nr, nModes
+      real(kind=wp), intent(out) :: power(:)
+
+      integer(kind=ip) :: iz, nz2, ntr, bt, et
+      real(kind=wp) :: rSlice(nr, nModes), iSlice(nr, nModes)
+
+      ntr = nr * nModes
+      nz2 = size(power, kind=ip)
+
+      do iz = 1_ip, nz2
+         bt = (iz - 1_ip) * ntr + 1_ip
+         et = iz * ntr
+         rSlice = reshape(rfield(bt:et), [nr, nModes])
+         iSlice = reshape(ifield(bt:et), [nr, nModes])
+         call radialSlicePower(rSlice, iSlice, rArea, nr, nModes, power(iz))
+      end do
+
+   end subroutine fPower_Radial
 
 
 

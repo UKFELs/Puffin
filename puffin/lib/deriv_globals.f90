@@ -29,7 +29,8 @@ public :: ata_G, c, chic_disp, chic_slip, chic_zbar, cmd_call_G, dadz_w, delmz, 
            iSimpleSeed_G, iStep, iTemporal, iUndEnd_G, iUndMain_G, iUndPlace_G, iUndStart_G, &
            iWriteNthSteps, iX_CG, iY_CG, iZ2_CG, kbnx_arr, kbny_arr, kx_G, kx_und_G, ky_G, &
            ky_und_G, kz2_loc_G, mf, ModCount, ModNum, nAvgHarmMax_CG, NBX_G, NBY_G, NBZ2_G, &
-           npk_bar_G, npts_I_G, &
+           npk_bar_G, npts_I_G, NR_G, nModes_G, nspinDR, iMaxAzimMode_G, iRadialCoreNodes_G, &
+           iRadialBoundNodes_G, iRadialDiffMethod_G, iRadialCNSubsteps_G, &
            nseqparts_G, nspinDX, nspinDY, nSteps, nSteps_arr, ntrnds_G, ntrndsi_G, numOfChics, &
            numOfDrifts, numOfModulations, numOfQuads, numOfUnds, NX_G, NY_G, NZ2_G, outnodex_G, &
            outnodey_G, pi, procelectrons_G, q_e, qDiffraction_G, qDump_G, qDumpEnd_G, &
@@ -37,9 +38,12 @@ public :: ata_G, c, chic_disp, chic_slip, chic_zbar, cmd_call_G, dadz_w, delmz, 
            qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, qDiffBlend, &
            sFiltDamp, iDiffHalo, &
            qFixCharge_G, qFMesh_G, qFocussing_G, qhdf5_G, qInitWrLat_G, qMatchS_G, qMod_G, &
-           qAveraged_G, qOneD_G, qResume, qResume_G, qRndEj_G, qRndFj_G, qscaled_G, qsdds_G, &
-           quad_fx, quad_fy, qUndEnds_G, qUseEmit_G, qWrite, s_chi_bar_G, s_Normalised_chi_G, &
+           qAveraged_G, qOneD_G, qRadial_G, qResume, qResume_G, &
+           qRndEj_G, qRndFj_G, qscaled_G, qsdds_G, &
+           quad_fx, quad_fy, qUndEnds_G, qUseEmit_G, qWrite, r_area_G, r_c_G, r_dr_G, r_f_G, &
+           r_mask_G, s_chi_bar_G, s_Normalised_chi_G, &
            sBeta_G, seedend, sElGam_G, sElPX_G, sElPY_G, sElX_G, sElY_G, sElZ2_G, sfilt, &
+           sFModelLengthR_G, sRadialDr0_G, sRadialStretch_G, &
            sFocusfactor_G, sFocusfactor_save_G, sKBeta_G, sKBetaX_G, sKBetaXSF_G, sKBetaY_G, &
            sKBetaYSF_G, sLambdarPerCell_G, sLengthOfElmX_G, sLengthOfElmY_G, sLengthOfElmZ2_G, &
            sMNum_G, sperwaves_G, &
@@ -457,6 +461,25 @@ logical   ::  qResume
 logical   ::  qWrite             ! Write data?
 
 logical   ::  qOneD_G
+
+! Cylindrical / radial (r, m) transverse grid (UKFELs/Puffin#202). Off by default.
+logical   ::  qRadial_G = .false.
+integer(kind=ip) :: NR_G = 64_ip             !< Number of radial cells
+integer(kind=ip) :: iMaxAzimMode_G = 0_ip    !< Max azimuthal mode M (m = -M .. +M)
+integer(kind=ip) :: nModes_G = 1_ip          !< Number of azimuthal modes = 2*M + 1
+integer(kind=ip) :: nspinDR = -1_ip          !< Inner active radial cells for RK4
+integer(kind=ip) :: iRadialCoreNodes_G = -1_ip   !< Uniform-spacing core cells
+integer(kind=ip) :: iRadialBoundNodes_G = 16_ip  !< Outer radial absorbing layer cells
+integer(kind=ip) :: iRadialDiffMethod_G = 1_ip   !< 1 = Crank-Nicolson, 2 = DHT (scaffold)
+integer(kind=ip) :: iRadialCNSubsteps_G = 0_ip   !< 0 = automatic CN sub-stepping, >0 = fixed
+real(kind=wp)    :: sFModelLengthR_G = -1.0_wp   !< Outer radius R_max (<=0: 0.5*sFModelLengthX)
+real(kind=wp)    :: sRadialStretch_G = 1.0_wp    !< Geometric radial stretch factor (>= 1)
+real(kind=wp)    :: sRadialDr0_G = 1.0_wp        !< Core radial cell width dr(1)
+real(kind=wp), allocatable :: r_f_G(:)           !< Radial cell faces (0:NR_G)
+real(kind=wp), allocatable :: r_c_G(:)           !< Radial cell centers (1:NR_G)
+real(kind=wp), allocatable :: r_dr_G(:)          !< Radial cell widths (1:NR_G)
+real(kind=wp), allocatable :: r_area_G(:)        !< Annular cell areas 2*pi*r_c*dr (1:NR_G)
+real(kind=wp), allocatable :: r_mask_G(:)        !< 1D radial absorbing mask (1:NR_G)
 
 logical   ::  qscaled_G
 
