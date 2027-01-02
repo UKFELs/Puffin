@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Generate PR #149-style comparison figures from benchmark/radial/run_benchmarks.py.
 
-Produces four figures:
-  1. helical_3d_fig1.png       - 3D helical unaveraged temporal FEL (global, local blend, stretched)
-  2. planar_harmonics_fig2.png - 3D planar averaged FEL with harmonics 1, 3, 5 (M=2 vs M=0 vs Cartesian)
-  3. clara_lattice_fig3.png    - 3D CLARA FODO lattice (avg_f80_nn, 1.31M MPs, 240x240 vs stretched radial)
-  4. perf_scaling_fig4.png     - Timing, peak-RSS memory, HDF5 dump size, and O(dr^2) convergence
+Produces five figures:
+  1. helical_3d_fig1.png        - 3D helical unaveraged temporal FEL (global, local blend, stretched)
+  2. planar_harmonics_fig2.png  - 3D planar averaged FEL with harmonics 1, 3, 5 (M=2 vs M=0 vs Cartesian)
+  3. clara_lattice_fig3.png     - 3D CLARA FODO lattice (avg_f80_nn, 1.31M MPs, 240x240 vs stretched radial)
+  4. perf_scaling_fig4.png      - Timing, peak-RSS memory, HDF5 dump size, and O(dr^2) convergence
+  5. helical_even_harm_fig5.png - Helical even-harmonic (h=2) off-axis OAM transverse mode (Cartesian vs Radial)
 
 Usage:
   venv/bin/python benchmark/radial/plot_benchmarks.py \
@@ -257,7 +258,7 @@ def make_fig1_helical(runs_dir, res, out_png):
 
     scenario = (
         "3D unaveraged helical temporal FEL (deck3d.in, rho = 0.005, aw = 1.012, gamma_r = 456.4, matched circular beam, "
-        "Ipk = 4 kA, nseqparts = 250, iMPsZ2PerWave = 8, 120 periods, 30 steps/period, nodesPerLambdar = 12, qSmoothFilter = .true., "
+        "Ipk = 4 kA, nseqparts = 1000, iMPsZ2PerWave = 8, 120 periods, 30 steps/period, nodesPerLambdar = 12, qSmoothFilter = .true., "
         "sBeta = 0, qFMesh_G = .false.). Cartesian 61×61 (3,721 transverse nodes, dx = 0.133) compared against Radial CN M = 0 "
         "at matched core spacing (NR = 30, dr = 0.133), z2-local blended diffraction (qDiffLocal + qDiffBlend), and stretched NR = 24."
     )
@@ -374,7 +375,7 @@ def make_fig2_planar_harmonics(runs_dir, res, out_png):
 
     scenario = (
         "3D planar (planepole) period-averaged temporal FEL with harmonics 1, 3, 5 (deck3d.in, qAveraged = .true., lambdarPerCell = 1.0, "
-        "avgHarmonics = 3, 5, 160 periods, 2 steps/period, nseqparts = 250, iMPsZ2PerWave = 12, sBeta = 0, qFMesh_G = .false.). "
+        "avgHarmonics = 3, 5, 160 periods, 2 steps/period, nseqparts = 1000, iMPsZ2PerWave = 12, sBeta = 0, qFMesh_G = .false.). "
         "Planepole natural focusing breaks axisymmetry (m = ±2 quadrupole ellipticity): M = 0 captures the fundamental closely "
         "while M = 2 resolves the elliptical harmonic coupling and overlays local blended diffraction (qDiffLocal + qDiffBlend) identically."
     )
@@ -849,12 +850,13 @@ def make_fig4_perf_scaling(runs_dir, res, out_png):
     # Also note Cartesian 161x161 comparison
     e_cart = cv["cart_161"]["pulse_energy_J"]
     e_256 = cv["rad_nr256_m0"]["pulse_energy_J"]
+    sp_conv = cv["cart_161"]["und_s"] / cv["rad_nr256_m0"]["und_s"]
     ax_c.text(
         0.03, 0.96,
-        f"Helical deck3d (nseqparts=500, R=4.0)\n"
+        f"Helical deck3d (nseqparts=1000, R=4.0)\n"
         f" NR=256 E = {e_256:.4e} J ({cv['rad_nr256_m0']['und_s']:.2f}s, {cv['rad_nr256_m0']['aperp_bytes']/1e6:.1f}MB)\n"
         f" Cart 161² E = {e_cart:.4e} J ({cv['cart_161']['und_s']:.1f}s, {cv['cart_161']['aperp_bytes']/1e6:.0f}MB)\n"
-        f" NR=256 / Cart 161² = {e_256 / e_cart:.3f} (35× faster)",
+        f" NR=256 / Cart 161² = {e_256 / e_cart:.3f} ({sp_conv:.0f}× faster)",
         transform=ax_c.transAxes, ha="left", va="top",
         fontsize=7.6, family="monospace", bbox=dict(fc="white", ec="#ced4da", alpha=0.92),
     )
@@ -876,6 +878,258 @@ def make_fig4_perf_scaling(runs_dir, res, out_png):
     print("Wrote", out_png)
 
 
+def make_fig5_helical_even_harm(runs_dir, res, out_png):
+    """Compare the off-axis 2nd harmonic (h=2, OAM m=+1) transverse intensity,
+    phase vortex, radial profile, and harmonic spectrum between Cartesian 61x61
+    and Radial CN (M=0, M=1, M=4 global, M=4 local blend) on saturated helical deck3d."""
+    if "helical_harm" not in res:
+        return
+    s = res["helical_harm"]
+    base = os.path.join(runs_dir, "helical_harm")
+
+    # Determine the saturated pulse z2 window from Cartesian integrated power
+    with h5py.File(files(os.path.join(base, "cart_61_global"), "integrated")[-1], "r") as h:
+        p_int = h["powerSI"][()]
+        above = np.where(p_int > 0.2 * p_int.max())[0]
+        frac_lo = max(0.0, (above[0] / len(p_int)) - 0.01)
+        frac_hi = min(1.0, (above[-1] / len(p_int)) + 0.01)
+
+    def extract_h2(run_key):
+        ap = files(os.path.join(base, run_key), "aperp")[-1]
+        with h5py.File(ap, "r") as h:
+            f = h["aperp"][()]
+            a = dict(h["runInfo"].attrs)
+            is_rad = "r_area" in h
+            r_grid = h["r_grid"][()] if is_rad else None
+            r_area = h["r_area"][()] if is_rad else None
+            m_modes = h["m_modes"][()] if is_rad else None
+        rho, dz2 = float(a["rho"]), float(a["sLengthOfElmZ2"])
+        dx, dy = float(a["sLengthOfElmX"]), float(a["sLengthOfElmY"])
+        n = f.shape[1]
+        lo, hi = int(frac_lo * n), int(frac_hi * n)
+        w = np.hanning(hi - lo).reshape((-1,) + (1,) * (f.ndim - 2))
+        A = f[0, lo:hi] + 1j * f[1, lo:hi]
+        Ft = np.fft.fft(A * w, axis=0)
+        om = 4.0 * np.pi * rho * np.fft.fftfreq(hi - lo, d=dz2)
+        # Normalise FFT amplitude by window sum so scale is independent of (hi-lo)
+        wnorm = np.sum(np.hanning(hi - lo))
+        Ft_n = Ft / wnorm
+
+        # Spectrum for co-rotating helicity (-omega > 0)
+        keep = om < 0
+        om_pos = -om[keep]
+        if is_rad:
+            spec_p = (np.abs(Ft_n[keep]) ** 2 * r_area[None, None, :]).sum(axis=(1, 2))
+        else:
+            spec_p = (np.abs(Ft_n[keep]) ** 2).sum(axis=(1, 2)) * dx * dy
+        order = np.argsort(om_pos)
+        om_pos, spec_p = om_pos[order], spec_p[order]
+
+        # Extract h=2 band (|om + 2| < 0.25): peak frequency bin + band-integrated RMS magnitude
+        sel2 = np.abs(om + 2.0) < 0.25
+        idxs = np.where(sel2)[0]
+        if is_rad:
+            bin_e = (np.abs(Ft_n[sel2]) ** 2 * r_area[None, None, :]).sum(axis=(1, 2))
+            e_m2 = (np.abs(Ft_n[sel2]) ** 2 * r_area[None, None, :]).sum(axis=(0, 2))
+            band_e2 = float(e_m2.sum())
+            ipk = idxs[int(np.argmax(bin_e))]
+            sl_rad = Ft_n[ipk]  # (nModes, nR)
+            # Reconstruct onto zoomed Cartesian grid [-lim, lim] where the h=2 ring sits
+            lim = 1.0
+            xs = np.linspace(-lim, lim, 121)
+            xy = rrf.reconstruct_xy_slice(sl_rad, r_grid, m_modes, xs, xs).T  # (ny, nx)
+            # RMS radial profile over all azimuthal modes: sqrt(sum_m |A_m(r)|^2)
+            rad_prof_r = r_grid
+            rad_prof_a = np.sqrt(np.sum(np.abs(sl_rad) ** 2, axis=0))
+            m_info = dict(zip(m_modes.tolist(), (e_m2 / max(band_e2, 1e-30)).tolist()))
+        else:
+            bin_e = (np.abs(Ft_n[sel2]) ** 2).sum(axis=(1, 2)) * dx * dy
+            band_e2 = float(bin_e.sum())
+            ipk = idxs[int(np.argmax(bin_e))]
+            sl = Ft_n[ipk]  # (ny, nx)
+            ny, nx = sl.shape
+            half_x = 0.5 * (nx - 1) * dx
+            xc = np.linspace(-half_x, half_x, nx)
+            lim = 1.0
+            keep_x = (xc >= -lim) & (xc <= lim)
+            xs = xc[keep_x]
+            xy = sl[np.ix_(keep_x, keep_x)]
+            # Azimuthally averaged RMS radial profile on Cartesian rings
+            X, Y = np.meshgrid(xc, xc)
+            R = np.sqrt(X ** 2 + Y ** 2)
+            r_edges = np.linspace(0.0, 4.0, 31)
+            r_mid = 0.5 * (r_edges[:-1] + r_edges[1:])
+            prof = []
+            for r0, r1 in zip(r_edges[:-1], r_edges[1:]):
+                msk = (R >= r0) & (R < r1)
+                prof.append(float(np.sqrt(np.mean(np.abs(sl[msk]) ** 2))) if np.any(msk) else 0.0)
+            rad_prof_r = r_mid
+            rad_prof_a = np.array(prof)
+            m_info = {}
+
+        return {
+            "om": om_pos,
+            "spec": spec_p,
+            "band_e2": band_e2,
+            "xy": xy,
+            "xs": xs,
+            "r": rad_prof_r,
+            "prof": rad_prof_a,
+            "m_info": m_info,
+            "om_pk": float(-om[ipk]),
+        }
+
+    D = {
+        k: extract_h2(k)
+        for k in ("cart_61_global", "rad_nr30_m0_global", "rad_nr30_m1_global", "rad_nr30_m4_global", "rad_nr30_m4_local_blend")
+    }
+
+    scenario = (
+        "Saturated 3D unaveraged helical temporal FEL (deck3d.in, sA0 = 0.01, 100 periods, 30 steps/period, nodesPerLambdar = 16, "
+        "nseqparts = 1000, iMPsZ2PerWave = 12, qSmoothFilter = .true., sBeta = 0, qFMesh_G = .false.; 6 MPI ranks, OMP_NUM_THREADS = 1). "
+        "In a helical undulator, the 2nd harmonic (ω = 2ωr in co-rotating A⊥ = Ax − iAy) radiates off-axis as a hollow OAM ring carrying m = +1 "
+        "(phase winding exp(+iφ)). Axisymmetric M = 0 forbids m = +1 and suppresses h = 2 by >100×, while M = 1 and M = 4 (global and local blend) "
+        "reproduce both the Cartesian off-axis ring profile and the 2π azimuthal phase vortex (phase masked where |A⊥| < 5% of peak)."
+    )
+    nlines = 4
+    fig = plt.figure(figsize=(18.5, 11.0 + 0.18 * nlines))
+    top_in = 0.72 + 0.18 * nlines + 0.42
+    gs = fig.add_gridspec(2, 4, hspace=0.45, wspace=0.42, top=1.0 - top_in / fig.get_figheight())
+
+    # Row 1: 2D |A(x, y; 2wr)| on shared colorbar
+    vmax = max(
+        float(np.abs(D["cart_61_global"]["xy"]).max()),
+        float(np.abs(D["rad_nr30_m1_global"]["xy"]).max()),
+        float(np.abs(D["rad_nr30_m4_local_blend"]["xy"]).max()),
+    )
+    row1_specs = [
+        ("cart_61_global", f"Cart 61×61 |A⊥(2ωr)| ({s['cart_61_global']['und_s']:.1f} s)"),
+        ("rad_nr30_m0_global", f"Radial M=0 |A⊥(2ωr)| ({s['rad_nr30_m0_global']['und_s']:.1f} s)"),
+        ("rad_nr30_m1_global", f"Radial M=1 |A⊥(2ωr)| ({s['rad_nr30_m1_global']['und_s']:.1f} s)"),
+        ("rad_nr30_m4_local_blend", f"Radial M=4 blend ({s['rad_nr30_m4_local_blend']['und_s']:.1f} s)"),
+    ]
+    r1_axes = []
+    im_ref = None
+    for j, (key, title) in enumerate(row1_specs):
+        ax_i = fig.add_subplot(gs[0, j])
+        r1_axes.append(ax_i)
+        xs = D[key]["xs"]
+        im_ref = ax_i.imshow(
+            np.abs(D[key]["xy"]),
+            extent=[xs[0], xs[-1], xs[0], xs[-1]],
+            origin="lower", cmap="inferno", vmin=0.0, vmax=vmax, aspect="equal",
+        )
+        ax_i.set_title(title, loc="left", fontsize=9.8)
+        ax_i.set_xlabel("x̄ (scaled)")
+        ax_i.set_ylabel("ȳ (scaled)")
+        ax_i.tick_params(labelsize=8)
+    cb1 = fig.colorbar(im_ref, ax=r1_axes, fraction=0.014, pad=0.02)
+    cb1.ax.tick_params(labelsize=8)
+    cb1.set_label("|A⊥(ω = 2ωr)|", fontsize=8)
+
+    # Row 2 cols 0 & 1: 2D phase arg(A⊥(2ωr)) for Cart 61x61 and Radial M=1 (aligned constant phase at ring peak,
+    # masked below 5% of peak magnitude so outer Nyquist noise does not obscure the vortex)
+    def aligned_phase_masked(xy, xs, ref_r=0.25):
+        ix = int(np.argmin(np.abs(xs - ref_r)))
+        iy = int(np.argmin(np.abs(xs - 0.0)))
+        ph0 = np.angle(xy[iy, ix])
+        ph = np.angle(xy * np.exp(-1j * ph0))
+        mag = np.abs(xy)
+        return np.ma.masked_where(mag < 0.05 * mag.max(), ph)
+
+    cmap_ph = plt.get_cmap("twilight").copy()
+    cmap_ph.set_bad(color="#f1f3f5")
+
+    r2_ph_axes = []
+    im_ph = None
+    for j, (key, title) in enumerate([
+        ("cart_61_global", "Phase arg A⊥(2ωr), Cart 61×61"),
+        ("rad_nr30_m1_global", "Phase arg A⊥(2ωr), Radial M=1 (m = +1)"),
+    ]):
+        ax_p = fig.add_subplot(gs[1, j])
+        r2_ph_axes.append(ax_p)
+        xs = D[key]["xs"]
+        ph = aligned_phase_masked(D[key]["xy"], xs)
+        im_ph = ax_p.imshow(
+            ph, extent=[xs[0], xs[-1], xs[0], xs[-1]],
+            origin="lower", cmap=cmap_ph, vmin=-np.pi, vmax=np.pi, aspect="equal",
+        )
+        ax_p.set_title(title, loc="left", fontsize=9.8)
+        ax_p.set_xlabel("x̄ (scaled)")
+        ax_p.set_ylabel("ȳ (scaled)")
+        ax_p.tick_params(labelsize=8)
+    cb2 = fig.colorbar(
+        im_ph, ax=r2_ph_axes, orientation="horizontal",
+        fraction=0.055, pad=0.18, aspect=36, ticks=[-np.pi, 0, np.pi],
+    )
+    cb2.ax.set_xticklabels(["−π", "0", "+π"], fontsize=8)
+    cb2.set_label("phase (rad)", fontsize=8)
+
+    # Row 2 col 2: Azimuthally averaged radial profile at h=2
+    ax_rp = fig.add_subplot(gs[1, 2])
+    prof_specs = [
+        ("cart_61_global", "Cart 61×61 (RMS ring)", C_BLUE, "-", 1.8),
+        ("rad_nr30_m1_global", "Radial NR=30 M=1", C_ORANGE, "--", 1.7),
+        ("rad_nr30_m4_global", "Radial NR=30 M=4 global", C_PURPLE, "-.", 1.5),
+        ("rad_nr30_m4_local_blend", "Radial NR=30 M=4 blend", C_GREEN, ":", 2.0),
+        ("rad_nr30_m0_global", "Radial NR=30 M=0", C_GRAY, ":", 1.6),
+    ]
+    for key, lab, col, ls, lw in prof_specs:
+        ax_rp.plot(D[key]["r"], D[key]["prof"], ls, color=col, lw=lw, label=lab)
+    ax_rp.set_xlim(0.0, 1.2)
+    ax_rp.set_xlabel("Radius r̄ (scaled)")
+    ax_rp.set_ylabel("RMS |A⊥(r̄; ω = 2ωr)|")
+    ax_rp.set_title("Off-axis radial profile at h = 2", loc="left", fontsize=10)
+    ax_rp.grid(alpha=0.25)
+    ax_rp.tick_params(labelsize=8)
+    ax_rp.legend(fontsize=7.2, loc="upper right")
+
+    # Row 2 col 3: Wide co-rotating harmonic spectrum (h = 1..4) + OAM purity box
+    ax_sp = fig.add_subplot(gs[1, 3])
+    pk_spec = D["cart_61_global"]["spec"].max()
+    for key, lab, col, ls, lw in [
+        ("cart_61_global", "Cart 61×61", C_BLUE, "-", 1.3),
+        ("rad_nr30_m1_global", "Radial M=1", C_ORANGE, "--", 1.3),
+        ("rad_nr30_m4_local_blend", "Radial M=4 blend", C_GREEN, "-.", 1.2),
+        ("rad_nr30_m0_global", "Radial M=0", C_GRAY, ":", 1.3),
+    ]:
+        ax_sp.semilogy(D[key]["om"], D[key]["spec"] / pk_spec, ls, color=col, lw=lw, label=lab)
+    ax_sp.set_xlim(0.5, 4.5)
+    ax_sp.set_ylim(1e-10, 2.0)
+    ax_sp.set_xlabel("ω/ωr (co-rotating A⊥)")
+    ax_sp.set_ylabel("normalised power")
+    ax_sp.set_title("Co-rotating spectrum (h = 1..4)", loc="left", fontsize=10)
+    ax_sp.grid(alpha=0.25)
+    ax_sp.tick_params(labelsize=8)
+    ax_sp.legend(fontsize=7.4, loc="upper right")
+
+    e_c = D["cart_61_global"]["band_e2"]
+    e_m0 = D["rad_nr30_m0_global"]["band_e2"]
+    e_m1 = D["rad_nr30_m1_global"]["band_e2"]
+    e_m4 = D["rad_nr30_m4_local_blend"]["band_e2"]
+    p_m1 = D["rad_nr30_m1_global"]["m_info"].get(1, 0.0) * 100.0
+    p_m4 = D["rad_nr30_m4_local_blend"]["m_info"].get(1, 0.0) * 100.0
+    ax_sp.text(
+        0.03, 0.04,
+        f"h=2 band energy / Cart\n"
+        f" M=0: {e_m0 / e_c:.3f} (suppressed)\n"
+        f" M=1: {e_m1 / e_c:.3f} (m=+1: {p_m1:.1f}%)\n"
+        f" M=4: {e_m4 / e_c:.3f} (m=+1: {p_m4:.1f}%)",
+        transform=ax_sp.transAxes, ha="left", va="bottom",
+        fontsize=7.2, family="monospace", bbox=dict(fc="white", ec="#ced4da", alpha=0.92),
+    )
+
+    decorate_header(
+        fig,
+        "Helical undulator even harmonic (h = 2, ω = 2ωr) off-axis OAM mode: Cartesian 61×61 vs Radial CN",
+        scenario,
+        "Runs: OMP_NUM_THREADS=1 mpirun -np 6 puffin run.in (benchmark/radial/run_benchmarks.py --suites helical_harm)",
+    )
+    fig.savefig(out_png, dpi=100, bbox_inches="tight")
+    plt.close(fig)
+    print("Wrote", out_png)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", required=True)
@@ -890,6 +1144,7 @@ def main():
     make_fig2_planar_harmonics(args.runs, res, os.path.join(args.out, "planar_harmonics_fig2.png"))
     make_fig3_clara_lattice(args.runs, res, os.path.join(args.out, "clara_lattice_fig3.png"))
     make_fig4_perf_scaling(args.runs, res, os.path.join(args.out, "perf_scaling_fig4.png"))
+    make_fig5_helical_even_harm(args.runs, res, os.path.join(args.out, "helical_even_harm_fig5.png"))
 
 
 if __name__ == "__main__":

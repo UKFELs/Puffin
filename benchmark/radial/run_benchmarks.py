@@ -54,7 +54,7 @@ def patch_file(path, replacements, extra_lines=""):
         fh.write(txt)
 
 
-def copy_deck3d(dst, nseqparts=250, imps_z2=8):
+def copy_deck3d(dst, nseqparts=1000, imps_z2=8, seed_amp=None):
     os.makedirs(dst, exist_ok=True)
     shutil.copy2(os.path.join(BENCH_AVG, "deck3d.in"), os.path.join(dst, "run.in"))
     shutil.copy2(os.path.join(BENCH_AVG, "beam_file3d.in"), os.path.join(dst, "beam_file.in"))
@@ -66,6 +66,14 @@ def copy_deck3d(dst, nseqparts=250, imps_z2=8):
             (r"iMPsZ2PerWave\s*=\s*\d+", f"iMPsZ2PerWave = {imps_z2}"),
         ],
     )
+    if seed_amp is not None:
+        patch_file(
+            os.path.join(dst, "seed_file.in"),
+            [
+                (r"sA0_X\s*=\s*[0-9.E+-]+", f"sA0_X = {seed_amp}"),
+                (r"sA0_Y\s*=\s*[0-9.E+-]+", f"sA0_Y = {seed_amp}"),
+            ],
+        )
 
 
 def copy_clara(src_name, dst):
@@ -189,7 +197,7 @@ def run_case(puffin, run_dir, deck_name, nprocs, reuse=False):
 
 
 def suite_helical(puffin, base_out, nprocs, reuse):
-    print("\n=== Suite 1: 3D Helical Unaveraged Temporal FEL (deck3d, nseqparts=250, 61x61 vs Radial NR=30) ===", flush=True)
+    print("\n=== Suite 1: 3D Helical Unaveraged Temporal FEL (deck3d, nseqparts=1000, 61x61 vs Radial NR=30) ===", flush=True)
     sdir = os.path.join(base_out, "helical_3d")
     common_rep = [
         (r"iWriteNthSteps\s*=\s*\d+", "iWriteNthSteps = 3600"),
@@ -223,14 +231,14 @@ def suite_helical(puffin, base_out, nprocs, reuse):
         if not (reuse and os.path.exists(os.path.join(d, "bench_meta.json"))):
             if os.path.exists(d):
                 shutil.rmtree(d)
-            copy_deck3d(d, nseqparts=250, imps_z2=8)
+            copy_deck3d(d, nseqparts=1000, imps_z2=8)
             patch_file(os.path.join(d, "run.in"), reps, extra)
         out[name] = run_case(puffin, d, "run.in", nprocs, reuse=reuse)
     return out
 
 
 def suite_planar(puffin, base_out, nprocs, reuse):
-    print("\n=== Suite 2: 3D Planar Averaged FEL with Harmonics 1, 3, 5 (nseqparts=250, iMPsZ2PerWave=12, 81x81 vs NR=40) ===", flush=True)
+    print("\n=== Suite 2: 3D Planar Averaged FEL with Harmonics 1, 3, 5 (nseqparts=1000, iMPsZ2PerWave=12, 81x81 vs NR=40) ===", flush=True)
     sdir = os.path.join(base_out, "planar_harmonics")
     common_rep = [
         (r"zundType\s*=\s*'helical'", "zundType = 'planepole'"),
@@ -261,7 +269,7 @@ def suite_planar(puffin, base_out, nprocs, reuse):
         if not (reuse and os.path.exists(os.path.join(d, "bench_meta.json"))):
             if os.path.exists(d):
                 shutil.rmtree(d)
-            copy_deck3d(d, nseqparts=250, imps_z2=12)
+            copy_deck3d(d, nseqparts=1000, imps_z2=12)
             patch_file(os.path.join(d, "run.in"), reps, extra)
         out[name] = run_case(puffin, d, "run.in", nprocs, reuse=reuse)
     return out
@@ -342,7 +350,7 @@ def suite_clara_unavg(puffin, base_out, nprocs, reuse):
 
 
 def suite_conv(puffin, base_out, nprocs, reuse):
-    print("\n=== Suite 5: Radial Spatial Convergence Sweep (NR = 16, 32, 64, 128 on Helical deck3d, nseqparts=500, qFMesh_G=.false.) ===", flush=True)
+    print("\n=== Suite 5: Radial Spatial Convergence Sweep (NR = 16, 32, 64, 128 on Helical deck3d, nseqparts=1000, qFMesh_G=.false.) ===", flush=True)
     sdir = os.path.join(base_out, "radial_conv")
     common_rep = [
         (r"stepsPerPeriod\s*=\s*\d+", "stepsPerPeriod = 2"),
@@ -357,7 +365,7 @@ def suite_conv(puffin, base_out, nprocs, reuse):
     if not (reuse and os.path.exists(os.path.join(d_ref, "bench_meta.json"))):
         if os.path.exists(d_ref):
             shutil.rmtree(d_ref)
-        copy_deck3d(d_ref, nseqparts=500, imps_z2=8)
+        copy_deck3d(d_ref, nseqparts=1000, imps_z2=8)
         patch_file(
             os.path.join(d_ref, "run.in"),
             common_rep + [(r"iNumNodesX\s*=\s*\d+", "iNumNodesX = 161"), (r"iNumNodesY\s*=\s*\d+", "iNumNodesY = 161")],
@@ -372,7 +380,7 @@ def suite_conv(puffin, base_out, nprocs, reuse):
         if not (reuse and os.path.exists(os.path.join(d, "bench_meta.json"))):
             if os.path.exists(d):
                 shutil.rmtree(d)
-            copy_deck3d(d, nseqparts=500, imps_z2=8)
+            copy_deck3d(d, nseqparts=1000, imps_z2=8)
             patch_file(
                 os.path.join(d, "run.in"),
                 common_rep,
@@ -382,12 +390,52 @@ def suite_conv(puffin, base_out, nprocs, reuse):
     return out
 
 
+def suite_helical_harm(puffin, base_out, nprocs, reuse):
+    print("\n=== Suite 6: Saturated 3D Helical Unaveraged Even Harmonics (h=2, h=4 OAM off-axis modes, nseqparts=1000) ===", flush=True)
+    sdir = os.path.join(base_out, "helical_harm")
+    common_rep = [
+        (r"nodesPerLambdar\s*=\s*\d+", "nodesPerLambdar = 16"),
+        (r"nPeriods\s*=\s*\d+", "nPeriods = 100"),
+        (r"iWriteNthSteps\s*=\s*\d+", "iWriteNthSteps = 3000"),
+        (r"iWriteIntNthSteps\s*=\s*\d+", "iWriteIntNthSteps = 100"),
+        (r"sPEOut\s*=\s*[0-9.E+-]+", "sPEOut = 0.0"),
+    ]
+    hdr = " qFMesh_G = .false.\n qSmoothFilter = .true."
+    cases = [
+        ("cart_61_global",
+         common_rep + [(r"iNumNodesX\s*=\s*\d+", "iNumNodesX = 61"), (r"iNumNodesY\s*=\s*\d+", "iNumNodesY = 61")],
+         hdr),
+        ("rad_nr30_m0_global",
+         common_rep,
+         hdr + "\n qRadial = .true.\n iNumNodesR = 30\n iMaxAzimMode = 0\n sFModelLengthR = 4.0\n iRadialBoundNodes = 8"),
+        ("rad_nr30_m1_global",
+         common_rep,
+         hdr + "\n qRadial = .true.\n iNumNodesR = 30\n iMaxAzimMode = 1\n sFModelLengthR = 4.0\n iRadialBoundNodes = 8"),
+        ("rad_nr30_m4_global",
+         common_rep,
+         hdr + "\n qRadial = .true.\n iNumNodesR = 30\n iMaxAzimMode = 4\n sFModelLengthR = 4.0\n iRadialBoundNodes = 8"),
+        ("rad_nr30_m4_local_blend",
+         common_rep,
+         hdr + "\n qRadial = .true.\n iNumNodesR = 30\n iMaxAzimMode = 4\n sFModelLengthR = 4.0\n iRadialBoundNodes = 8\n qDiffLocal = .true.\n qDiffBlend = .true."),
+    ]
+    out = {}
+    for name, reps, extra in cases:
+        d = os.path.join(sdir, name)
+        if not (reuse and os.path.exists(os.path.join(d, "bench_meta.json"))):
+            if os.path.exists(d):
+                shutil.rmtree(d)
+            copy_deck3d(d, nseqparts=1000, imps_z2=12, seed_amp=0.01)
+            patch_file(os.path.join(d, "run.in"), reps, extra)
+        out[name] = run_case(puffin, d, "run.in", nprocs, reuse=reuse)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--puffin", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--np", type=int, default=6)
-    ap.add_argument("--suites", default="helical,planar,clara_avg,clara_unavg,conv")
+    ap.add_argument("--suites", default="helical,planar,clara_avg,clara_unavg,conv,helical_harm")
     ap.add_argument("--reuse", action="store_true")
     args = ap.parse_args()
 
@@ -408,6 +456,7 @@ def main():
         "clara_avg": suite_clara_avg,
         "clara_unavg": suite_clara_unavg,
         "conv": suite_conv,
+        "helical_harm": suite_helical_harm,
     }
     for s in suites:
         if s not in dispatch:
