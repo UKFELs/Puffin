@@ -124,6 +124,29 @@ def profile(d, fold=1.0):
     return np.linspace(lo, hi, len(p)) * 1e6, smooth(p, window_nodes(a, len(p), fold))
 
 
+def beam_current_profile(d):
+    """Return (ct_minus_z_um, current_kA) from the last integrated dump."""
+    with h5py.File(files(d, "integrated")[-1], "r") as h:
+        cur = h["beamCurrentSI"][()] if "beamCurrentSI" in h else h["beamCurrent"][()]
+        m = h.get("intCurrMeshSI") or h.get("intFieldMeshSI")
+        lo = float(np.ravel(m.attrs["vsLowerBounds"])[0])
+        hi = float(np.ravel(m.attrs["vsUpperBounds"])[0])
+    return np.linspace(lo, hi, len(cur)) * 1e6, cur / 1e3
+
+
+def add_beam_overlay(ax, d, label="beam current"):
+    """Overlay the electron beam current profile on a twin right-hand y-axis."""
+    xb, ib = beam_current_profile(d)
+    ax2 = ax.twinx()
+    ax2.fill_between(xb, 0.0, ib, color="#495057", alpha=0.14, zorder=0, label=label)
+    ax2.plot(xb, ib, color="#495057", lw=1.0, ls="--", alpha=0.65, zorder=1)
+    ax2.set_ylabel("I (kA)", fontsize=8, color="#495057", labelpad=2)
+    ax2.set_ylim(0.0, max(float(ib.max()) * 1.25, 1e-6))
+    ax2.tick_params(axis="y", labelsize=7.5, colors="#495057")
+    ax2.spines["right"].set_color("#adb5bd")
+    return ax2, xb, ib
+
+
 def comp_harmonics(a, ncomp):
     h = a.get("fieldCompHarmonic")
     if h is None:
@@ -266,7 +289,7 @@ def make_fig1_helical(runs_dir, res, out_png):
     nlines = 4
     fig = plt.figure(figsize=(18.5, 16.4 + 0.18 * nlines))
     top_in = 0.72 + 0.18 * nlines + 0.42
-    gs = fig.add_gridspec(3, 4, hspace=0.42, wspace=0.34, top=1.0 - top_in / fig.get_figheight())
+    gs = fig.add_gridspec(3, 4, hspace=0.42, wspace=0.42, top=1.0 - top_in / fig.get_figheight())
     ax = {
         "P": fig.add_subplot(gs[0, 0]),
         "E": fig.add_subplot(gs[0, 1]),
@@ -324,6 +347,9 @@ def make_fig1_helical(runs_dir, res, out_png):
     # Row 3: Off-axis 2nd harmonic (h=2, omega = -2*omega_r in co-rotating A_perp = Ax - i Ay)
     with h5py.File(files(os.path.join(base, "cart_61_global"), "integrated")[-1], "r") as h:
         p_int = h["powerSI"][()]
+        m_int = h["intFieldMeshSI"]
+        x_lo_um = float(np.ravel(m_int.attrs["vsLowerBounds"])[0]) * 1e6
+        x_hi_um = float(np.ravel(m_int.attrs["vsUpperBounds"])[0]) * 1e6
         above = np.where(p_int > 0.2 * p_int.max())[0]
         frac_lo = max(0.0, (above[0] / len(p_int)) - 0.01)
         frac_hi = min(1.0, (above[-1] / len(p_int)) + 0.01)
@@ -380,9 +406,31 @@ def make_fig1_helical(runs_dir, res, out_png):
                 for r0, r1 in zip(r_edges[:-1], r_edges[1:])
             ])
             m_info = {}
-        return {"xy": xy, "xs": xs, "r": r_p_r, "prof": r_p_a, "band_e2": band_e2, "m_info": m_info}
+        return {
+            "xy": xy, "xs": xs, "r": r_p_r, "prof": r_p_a,
+            "band_e2": band_e2, "m_info": m_info,
+            "lo": lo, "hi": hi, "nz2": n, "om_pk": float(-om_a[ipk]),
+        }
 
     D2 = {k: extract_h2_local(k) for k in ("cart_61_global", "rad_nr30_m0_global", "rad_nr30_m2_global", "rad_nr30_m2_local_blend")}
+    ft_lo_um = x_lo_um + frac_lo * (x_hi_um - x_lo_um)
+    ft_hi_um = x_lo_um + frac_hi * (x_hi_um - x_lo_um)
+    iz_lo, iz_hi, nz2_tot = D2["cart_61_global"]["lo"], D2["cart_61_global"]["hi"], D2["cart_61_global"]["nz2"]
+    om_pk2 = D2["cart_61_global"]["om_pk"]
+
+    # Overlay beam current and h=2 FT window on Temporal power profile
+    add_beam_overlay(ax["prof"], os.path.join(base, "cart_61_global"))
+    ax["prof"].axvspan(ft_lo_um, ft_hi_um, color="#fab005", alpha=0.14, zorder=0)
+    ax["prof"].axvline(ft_lo_um, color="#e67700", lw=0.9, ls=":")
+    ax["prof"].axvline(ft_hi_um, color="#e67700", lw=0.9, ls=":")
+    ax["prof"].text(
+        0.97, 0.95,
+        f"shaded amber: h=2 FT window\n ({ft_lo_um:.1f}–{ft_hi_um:.1f} µm, iz {iz_lo}..{iz_hi})\n"
+        f"shaded gray: e⁻ beam current",
+        transform=ax["prof"].transAxes, ha="right", va="top", fontsize=6.8,
+        bbox=dict(fc="white", ec="#ced4da", alpha=0.88),
+    )
+
     vmax2 = max(
         float(np.abs(D2["cart_61_global"]["xy"]).max()),
         float(np.abs(D2["rad_nr30_m2_local_blend"]["xy"]).max()),
@@ -390,9 +438,9 @@ def make_fig1_helical(runs_dir, res, out_png):
     r3_imgs = []
     im2_ref = None
     for j, (key, ttl) in enumerate([
-        ("cart_61_global", "h = 2 |A⊥(2ωr)|, Cart 61×61"),
-        ("rad_nr30_m0_global", "h = 2 |A⊥(2ωr)|, Radial M=0"),
-        ("rad_nr30_m2_local_blend", "h = 2 |A⊥(2ωr)|, Radial M=2 blend"),
+        ("cart_61_global", f"h=2 |A⊥| Cart 61×61 (FT {ft_lo_um:.1f}–{ft_hi_um:.1f} µm)"),
+        ("rad_nr30_m0_global", f"h=2 |A⊥| Radial M=0 (iz {iz_lo}..{iz_hi})"),
+        ("rad_nr30_m2_local_blend", f"h=2 |A⊥| Radial M=2 blend (ω={om_pk2:.2f}ωr)"),
     ]):
         ax_im = fig.add_subplot(gs[2, j])
         r3_imgs.append(ax_im)
@@ -501,7 +549,7 @@ def make_fig2_planar_harmonics(runs_dir, res, out_png):
     nlines = 3
     fig = plt.figure(figsize=(18, 16.4 + 0.18 * nlines))
     top_in = 0.72 + 0.18 * nlines + 0.42
-    gs = fig.add_gridspec(3, 4, hspace=0.40, wspace=0.32, top=1.0 - top_in / fig.get_figheight())
+    gs = fig.add_gridspec(3, 4, hspace=0.40, wspace=0.42, top=1.0 - top_in / fig.get_figheight())
     ax = {
         "P": fig.add_subplot(gs[0, 0]),
         "E": fig.add_subplot(gs[0, 1]),
@@ -592,6 +640,12 @@ def make_fig2_planar_harmonics(runs_dir, res, out_png):
     ax["prof"].set_title("Temporal power profile, end", loc="left")
     ax["prof"].set_xlabel("ct − z (µm)")
     ax["prof"].set_ylabel("MW")
+    add_beam_overlay(ax["prof"], os.path.join(base, "cart_81_global"))
+    ax["prof"].text(
+        0.97, 0.95, "shaded gray: e⁻ beam current",
+        transform=ax["prof"].transAxes, ha="right", va="top", fontsize=7.0,
+        bbox=dict(fc="white", ec="#ced4da", alpha=0.88),
+    )
     ax["spec"].set_title("Fundamental spectrum, end (mid 30%)", loc="left")
     ax["spec"].set_xlabel("ω/ωr")
     ax["spec"].set_ylabel("normalised")
@@ -652,7 +706,7 @@ def make_fig3_clara_lattice(runs_dir, res, out_png):
     nlines = 4
     fig = plt.figure(figsize=(18, 11.4 + 0.18 * nlines))
     top_in = 0.72 + 0.18 * nlines + 0.45
-    gs = fig.add_gridspec(2, 4, hspace=0.40, wspace=0.34, top=1.0 - top_in / fig.get_figheight())
+    gs = fig.add_gridspec(2, 4, hspace=0.40, wspace=0.42, top=1.0 - top_in / fig.get_figheight())
     ax = {
         "P": fig.add_subplot(gs[0, 0]),
         "E": fig.add_subplot(gs[0, 1]),
@@ -697,11 +751,24 @@ def make_fig3_clara_lattice(runs_dir, res, out_png):
         ac = dict(hc["runInfo"].attrs)
         Bx_c = fc[0] + 1j * fc[1]
         iz_pk = int(np.argmax(np.sum(np.abs(Bx_c) ** 2, axis=(1, 2))))
+        nz2_c = fc.shape[1]
+        z2_pk_um = iz_pk * float(ac["sLengthOfElmZ2"]) * float(ac["Lc"]) * 1e6
         mag_c = np.abs(Bx_c[iz_pk])  # (ny, nx)
         dx_mm = float(ac["sLengthOfElmX"]) * np.sqrt(float(ac["Lg"]) * float(ac["Lc"])) * 1e3
         nx_c = mag_c.shape[1]
         half_mm = 0.5 * (nx_c - 1) * dx_mm
         xc_mm = np.linspace(-half_mm, half_mm, nx_c)
+
+    # Overlay beam current & exact transverse slice marker on Temporal power profile
+    add_beam_overlay(ax["prof"], os.path.join(base, "cart_240_global"))
+    ax["prof"].axvline(z2_pk_um, color="#c92a2a", lw=1.2, ls="--", zorder=4)
+    ax["prof"].text(
+        0.97, 0.95,
+        f"red dashed: 2D slice iz={iz_pk}/{nz2_c}\n (ct−z = {z2_pk_um:.2f} µm)\n"
+        f"shaded gray: e⁻ beam current",
+        transform=ax["prof"].transAxes, ha="right", va="top", fontsize=6.8,
+        bbox=dict(fc="white", ec="#ced4da", alpha=0.88),
+    )
 
     A_rad, r_grid, r_area, m_modes = rrf.load_radial_field(fr_path, comp=0)
     with h5py.File(fr_path, "r") as hr:
@@ -732,8 +799,8 @@ def make_fig3_clara_lattice(runs_dir, res, out_png):
     cb = fig.colorbar(im2, ax=[ax["xy_c"], ax["xy_r"]], fraction=0.022, pad=0.03)
     cb.ax.tick_params(labelsize=8)
     cb.set_label("|Bx| (scaled)", fontsize=8)
-    ax["xy_c"].set_title("|Bx(x, y)|, Cart 240×240 (peak slice)", loc="left", fontsize=10.5)
-    ax["xy_r"].set_title("|Bx(x, y)|, Radial NR=64 M=2 stretch", loc="left", fontsize=10.5)
+    ax["xy_c"].set_title(f"|Bx| Cart 240² (iz={iz_pk}, {z2_pk_um:.2f} µm)", loc="left", fontsize=9.8)
+    ax["xy_r"].set_title(f"|Bx| Rad NR=64 M=2 (iz={iz_rpk}, {z2_pk_um:.2f} µm)", loc="left", fontsize=9.8)
     for k in ("xy_c", "xy_r"):
         ax[k].set_xlabel("x (mm)")
         ax[k].set_ylabel("y (mm)")
@@ -1009,6 +1076,9 @@ def make_fig5_helical_even_harm(runs_dir, res, out_png):
     # Determine the saturated pulse z2 window from Cartesian integrated power
     with h5py.File(files(os.path.join(base, "cart_61_global"), "integrated")[-1], "r") as h:
         p_int = h["powerSI"][()]
+        m_int = h["intFieldMeshSI"]
+        x_lo_um = float(np.ravel(m_int.attrs["vsLowerBounds"])[0]) * 1e6
+        x_hi_um = float(np.ravel(m_int.attrs["vsUpperBounds"])[0]) * 1e6
         above = np.where(p_int > 0.2 * p_int.max())[0]
         frac_lo = max(0.0, (above[0] / len(p_int)) - 0.01)
         frac_hi = min(1.0, (above[-1] / len(p_int)) + 0.01)
@@ -1096,24 +1166,56 @@ def make_fig5_helical_even_harm(runs_dir, res, out_png):
             "prof": rad_prof_a,
             "m_info": m_info,
             "om_pk": float(-om[ipk]),
+            "lo": lo,
+            "hi": hi,
+            "nz2": n,
         }
 
     D = {
         k: extract_h2(k)
         for k in ("cart_61_global", "rad_nr30_m0_global", "rad_nr30_m1_global", "rad_nr30_m4_global", "rad_nr30_m4_local_blend")
     }
+    ft_lo_um = x_lo_um + frac_lo * (x_hi_um - x_lo_um)
+    ft_hi_um = x_lo_um + frac_hi * (x_hi_um - x_lo_um)
+    iz_lo, iz_hi, nz2_tot = D["cart_61_global"]["lo"], D["cart_61_global"]["hi"], D["cart_61_global"]["nz2"]
+    om_pk = D["cart_61_global"]["om_pk"]
 
     scenario = (
-        "Saturated 3D unaveraged helical temporal FEL (deck3d.in, sA0 = 0.01, 100 periods, 30 steps/period, nodesPerLambdar = 16, "
-        "nseqparts = 1000, iMPsZ2PerWave = 12, qSmoothFilter = .true., sBeta = 0, qFMesh_G = .false.; 6 MPI ranks, OMP_NUM_THREADS = 1). "
-        "In a helical undulator, the 2nd harmonic (ω = 2ωr in co-rotating A⊥ = Ax − iAy) radiates off-axis as a hollow OAM ring carrying m = +1 "
-        "(phase winding exp(+iφ)). Axisymmetric M = 0 forbids m = +1 and suppresses h = 2 by >100×, while M = 1 and M = 4 (global and local blend) "
-        "reproduce both the Cartesian off-axis ring profile and the 2π azimuthal phase vortex (phase masked where |A⊥| < 5% of peak)."
+        f"Saturated 3D unaveraged helical temporal FEL (deck3d.in, sA0 = 0.01, 100 periods, 30 steps/period, nodesPerLambdar = 16, "
+        f"nseqparts = 1000, iMPsZ2PerWave = 12, qSmoothFilter = .true., sBeta = 0, qFMesh_G = .false.; 6 MPI ranks, OMP_NUM_THREADS = 1). "
+        f"Transverse h = 2 modes are extracted via Hann-windowed 1D z2 FFT over the highlighted pulse window ct−z ∈ [{ft_lo_um:.2f}, {ft_hi_um:.2f}] µm "
+        f"(z2 slices iz = {iz_lo}..{iz_hi} of {nz2_tot}, peak bin ω/ωr = {om_pk:.3f} in co-rotating A⊥ = Ax − iAy). "
+        f"Axisymmetric M = 0 forbids m = +1 and suppresses h = 2 by >100×, while M = 1 and M = 4 (global & blend) reproduce the hollow ring and 2π vortex."
     )
     nlines = 4
-    fig = plt.figure(figsize=(18.5, 11.0 + 0.18 * nlines))
+    fig = plt.figure(figsize=(18.5, 13.4 + 0.18 * nlines))
     top_in = 0.72 + 0.18 * nlines + 0.42
-    gs = fig.add_gridspec(2, 4, hspace=0.45, wspace=0.42, top=1.0 - top_in / fig.get_figheight())
+    gs = fig.add_gridspec(
+        3, 4, height_ratios=[0.58, 1.12, 1.12],
+        hspace=0.46, wspace=0.42, top=1.0 - top_in / fig.get_figheight(),
+    )
+
+    # Row 0 (full width): Temporal power profile + electron beam current + highlighted h=2 FT window
+    ax_t0 = fig.add_subplot(gs[0, :])
+    for key, lab, col, ls, lw in [
+        ("cart_61_global", "Cart 61×61", C_BLUE, "-", 1.6),
+        ("rad_nr30_m1_global", "Radial NR=30 M=1", C_ORANGE, "--", 1.5),
+        ("rad_nr30_m4_local_blend", "Radial NR=30 M=4 blend", C_GREEN, ":", 1.8),
+        ("rad_nr30_m0_global", "Radial NR=30 M=0", C_GRAY, "-.", 1.4),
+    ]:
+        xt, pt = profile(os.path.join(base, key))
+        ax_t0.plot(xt, pt / 1e6, ls, color=col, lw=lw, label=lab)
+    add_beam_overlay(ax_t0, os.path.join(base, "cart_61_global"))
+    ax_t0.axvspan(ft_lo_um, ft_hi_um, color="#fab005", alpha=0.15, zorder=0,
+                  label=f"h=2 FT window: ct−z ∈ [{ft_lo_um:.1f}, {ft_hi_um:.1f}] µm (iz {iz_lo}..{iz_hi}/{nz2_tot}, ω={om_pk:.3f}ωr)")
+    ax_t0.axvline(ft_lo_um, color="#e67700", lw=1.0, ls=":")
+    ax_t0.axvline(ft_hi_um, color="#e67700", lw=1.0, ls=":")
+    ax_t0.set_title("End temporal power profile, electron beam current (shaded gray), and h = 2 spectral FT window (shaded amber)", loc="left", fontsize=10.2)
+    ax_t0.set_xlabel("ct − z (µm)")
+    ax_t0.set_ylabel("Power (MW)")
+    ax_t0.grid(alpha=0.25)
+    ax_t0.tick_params(labelsize=8)
+    ax_t0.legend(fontsize=7.6, loc="upper right", ncol=2)
 
     # Row 1: 2D |A(x, y; 2wr)| on shared colorbar
     vmax = max(
@@ -1130,7 +1232,7 @@ def make_fig5_helical_even_harm(runs_dir, res, out_png):
     r1_axes = []
     im_ref = None
     for j, (key, title) in enumerate(row1_specs):
-        ax_i = fig.add_subplot(gs[0, j])
+        ax_i = fig.add_subplot(gs[1, j])
         r1_axes.append(ax_i)
         xs = D[key]["xs"]
         im_ref = ax_i.imshow(
@@ -1165,7 +1267,7 @@ def make_fig5_helical_even_harm(runs_dir, res, out_png):
         ("cart_61_global", "Phase arg A⊥(2ωr), Cart 61×61"),
         ("rad_nr30_m1_global", "Phase arg A⊥(2ωr), Radial M=1 (m = +1)"),
     ]):
-        ax_p = fig.add_subplot(gs[1, j])
+        ax_p = fig.add_subplot(gs[2, j])
         r2_ph_axes.append(ax_p)
         xs = D[key]["xs"]
         ph = aligned_phase_masked(D[key]["xy"], xs)
@@ -1185,7 +1287,7 @@ def make_fig5_helical_even_harm(runs_dir, res, out_png):
     cb2.set_label("phase (rad)", fontsize=8)
 
     # Row 2 col 2: Azimuthally averaged radial profile at h=2
-    ax_rp = fig.add_subplot(gs[1, 2])
+    ax_rp = fig.add_subplot(gs[2, 2])
     prof_specs = [
         ("cart_61_global", "Cart 61×61 (RMS ring)", C_BLUE, "-", 1.8),
         ("rad_nr30_m1_global", "Radial NR=30 M=1", C_ORANGE, "--", 1.7),
@@ -1204,7 +1306,7 @@ def make_fig5_helical_even_harm(runs_dir, res, out_png):
     ax_rp.legend(fontsize=7.2, loc="upper right")
 
     # Row 2 col 3: Wide co-rotating harmonic spectrum (h = 1..4) + OAM purity box
-    ax_sp = fig.add_subplot(gs[1, 3])
+    ax_sp = fig.add_subplot(gs[2, 3])
     pk_spec = D["cart_61_global"]["spec"].max()
     for key, lab, col, ls, lw in [
         ("cart_61_global", "Cart 61×61", C_BLUE, "-", 1.3),
