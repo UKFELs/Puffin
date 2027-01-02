@@ -20,8 +20,8 @@ use transforms, only: tr_time_s, tr_time_e, Afftw, transform, transform_radialz2
   tTransInfo_G, pi
 use masks, only: getmask, getz2mask
 use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, &
-  sLengthOfElmZ2_G, seedend, kx_G, ky_G, kz2_loc_G, sBeta_G, sfilt, fieldMesh, iPeriodic, &
-  sperwaves_G, sElZ2_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, &
+  sLengthOfElmZ2_G, kx_G, ky_G, kz2_loc_G, sBeta_G, sfilt, fieldMesh, iPeriodic, &
+  sperwaves_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, &
   qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp, qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, &
   r_f_G, r_c_G, r_dr_G, r_mask_G, sRadialDr0_G, iRadialCNSubsteps_G, iRadialDiffMethod_G
 use LocalDiff, only: applySmoothSlice, LocalDiffraction, setupLocalDiff, filterCutoff
@@ -32,7 +32,6 @@ use parafield, only: redist2fftwlt, redistbackfft
 use GlobalTypes, only: tSimulationContext
 use averaging, only: getAvgCarrierKz2
 use ParallelSetUp, only: Get_time
-use mpi, only: MPI_ALLREDUCE, MPI_COMM_WORLD, MPI_DOUBLE_PRECISION, MPI_MAX
 
 use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX, C_PTR, C_SIZE_T, c_f_pointer
 
@@ -1118,83 +1117,6 @@ subroutine AbsorbRadialRealSpace(sAl, h, kRef)
   deallocate(mask_z2)
 
 end subroutine AbsorbRadialRealSpace
-
-
-! PUT IN ANOTHER FILE
-!**************************************************
-!**************************************************
-!**************************************************
-!**************************************************
-
-!**************************************************
-
-
-!> @author
-!> Lawrence Campbell,
-!> University of Strathclyde,
-!> Glasgow, UK
-!> @brief
-!> Sets field to zero behind electron beam.
-!> @param[inout] sA Complex field \f$ A_\bot \f$
-!> @param[in] ffact Absorption coefficient
-
-SUBROUTINE clearA(sA, qOK)
-
-! qOK       OUT      Error flag; if .false. error has occured
-
-  IMPLICIT NONE (type, external)
-
-  REAL(KIND=WP),INTENT(INOUT) :: sA(:)
-  LOGICAL, INTENT(OUT) :: qOK
-  INTEGER(KIND=IP) :: error,iz2A,nA,trans
-  REAL(KIND=WP) :: loc_max,glo_max
-
-!------------------------------------------------------
-!                      Begin
-
-  qOK = .FALSE.
-
-! Set field to zero behind electrons...
-
-! Find furthest back electron
-  loc_max = MAXVAL(sElZ2_G)
-
-  CALL MPI_ALLREDUCE(loc_max,glo_max,1,MPI_DOUBLE_PRECISION,&
-       MPI_MAX,MPI_COMM_WORLD,error)
-
-! Get corresponding node and increment by 1
-  iz2A  = ceiling(glo_max/sLengthOfElmZ2_G)  + 2_IP
-
-  trans=NX_G*NY_G
-  nA=size(sA)/2
-
-! Force trailing nodes = 0
-  if (seedend<nA) then
-    if (iz2A > seedend) then !if electron has passed end of seed
-      if (iz2A < nA) then
-        sA(((iz2A-1)*trans+1):nA)=0.0_WP !real
-        sA(((iz2A-1)*trans+1+nA):2*nA)=0.0_WP !imag
-      end if
-    else
-      sA(((seedend-1)*trans+1):nA)=0.0_WP !real
-      sA(((seedend-1)*trans+1+nA):2*nA)=0.0_WP !imag
-    end if
-  end if
-!Other initial condition is z2(0)=0
-  sA(1:trans)=0.0_WP
-  sA(nA+1:nA+trans)=0.0_WP
-
-!              Set error flag and exit
-
-  qOK = .TRUE.
-
-  GOTO 2000
-
-      CALL log_error("Error in transforms:clearA",tErrorLog_G)
-
-2000 CONTINUE
-
-END SUBROUTINE clearA
 
 !**************************************************
 

@@ -102,25 +102,28 @@ contains
 
     call buildRadialLaplacian(rF, rC, dr, nr, 0_ip, sub, diag, sup)
     u = rC**2
-    do j = 1_ip, nr - 1_ip
-      lu = diag(j) * u(j) + sup(j) * u(j + 1_ip)
-      if (j > 1_ip) lu = lu + sub(j) * u(j - 1_ip)
+    lu = diag(1) * u(1) + sup(1) * u(2)
+    @assertEqual(4.0_wp, lu, 1.0e-12_wp)
+    do j = 2_ip, nr - 1_ip
+      lu = sub(j) * u(j - 1_ip) + diag(j) * u(j) + sup(j) * u(j + 1_ip)
       @assertEqual(4.0_wp, lu, 1.0e-12_wp)
     end do
 
     call buildRadialLaplacian(rF, rC, dr, nr, 1_ip, sub, diag, sup)
     u = rC
-    do j = 1_ip, nr - 1_ip
-      lu = diag(j) * u(j) + sup(j) * u(j + 1_ip)
-      if (j > 1_ip) lu = lu + sub(j) * u(j - 1_ip)
+    lu = diag(1) * u(1) + sup(1) * u(2)
+    @assertEqual(0.0_wp, lu, 1.0e-12_wp)
+    do j = 2_ip, nr - 1_ip
+      lu = sub(j) * u(j - 1_ip) + diag(j) * u(j) + sup(j) * u(j + 1_ip)
       @assertEqual(0.0_wp, lu, 1.0e-12_wp)
     end do
 
     call buildRadialLaplacian(rF, rC, dr, nr, 2_ip, sub, diag, sup)
     u = rC**2
-    do j = 1_ip, nr - 1_ip
-      lu = diag(j) * u(j) + sup(j) * u(j + 1_ip)
-      if (j > 1_ip) lu = lu + sub(j) * u(j - 1_ip)
+    lu = diag(1) * u(1) + sup(1) * u(2)
+    @assertEqual(0.0_wp, lu, 1.0e-12_wp)
+    do j = 2_ip, nr - 1_ip
+      lu = sub(j) * u(j - 1_ip) + diag(j) * u(j) + sup(j) * u(j + 1_ip)
       @assertEqual(0.0_wp, lu, 1.0e-12_wp)
     end do
 
@@ -134,18 +137,14 @@ contains
 
     do m = 0_ip, 3_ip
       call buildRadialLaplacian(rF, rC, dr, nr, m, sub, diag, sup)
-      do j = 1_ip, nr
-        LuVec(j) = diag(j) * u(j)
-        LvVec(j) = diag(j) * v(j)
-        if (j > 1_ip) then
-          LuVec(j) = LuVec(j) + sub(j) * u(j - 1_ip)
-          LvVec(j) = LvVec(j) + sub(j) * v(j - 1_ip)
-        end if
-        if (j < nr) then
-          LuVec(j) = LuVec(j) + sup(j) * u(j + 1_ip)
-          LvVec(j) = LvVec(j) + sup(j) * v(j + 1_ip)
-        end if
+      LuVec(1) = diag(1) * u(1) + sup(1) * u(2)
+      LvVec(1) = diag(1) * v(1) + sup(1) * v(2)
+      do j = 2_ip, nr - 1_ip
+        LuVec(j) = sub(j) * u(j - 1_ip) + diag(j) * u(j) + sup(j) * u(j + 1_ip)
+        LvVec(j) = sub(j) * v(j - 1_ip) + diag(j) * v(j) + sup(j) * v(j + 1_ip)
       end do
+      LuVec(nr) = sub(nr) * u(nr - 1_ip) + diag(nr) * u(nr)
+      LvVec(nr) = sub(nr) * v(nr - 1_ip) + diag(nr) * v(nr)
       lhs = sum(rA * u * LvVec)
       rhs = sum(rA * LuVec * v)
       @assertEqual(lhs, rhs, 1.0e-12_wp * max(1.0_wp, abs(lhs)))

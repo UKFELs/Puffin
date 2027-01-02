@@ -642,7 +642,7 @@ contains
     INTEGER(HID_T), intent(in) :: file_id       ! File identifier
     CHARACTER(LEN=4), intent(in) :: timegrpname  ! Group name
     REAL(kind=WP), intent(in) :: simtime ! Current time
-    CHARACTER(LEN=12), intent(in) :: callerstr
+    CHARACTER(LEN=*), intent(in) :: callerstr
     INTEGER(kind=ip), intent(out) :: error
     type(tSimulationContext), intent(in) :: ctx
 !
@@ -728,7 +728,7 @@ contains
     real(kind=wp), intent(in) :: simtime      !< Current simulation 'time' (zbar)
     real(kind=wp), intent(in) :: z_loc        !< zbar local to current undulator module
     integer(kind=ip), intent(in) :: iL        !< lattice element counter
-    CHARACTER(LEN=12), intent(in) :: callerstr
+    CHARACTER(LEN=*), intent(in) :: callerstr
     INTEGER(kind=ip), intent(out) :: error
     type(tSimulationContext), intent(in) :: ctx
 !

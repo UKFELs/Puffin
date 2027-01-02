@@ -918,6 +918,8 @@ contains
 
             dadz_r(1:si) = dadz_r(1:si) + Abounds
 
+            deallocate(Abounds)
+
           end if
 
 
@@ -930,6 +932,8 @@ contains
           end if
 
           if (tProcInfo_G%rank == 0) then
+
+            allocate(Abounds(si))
 
             call mpi_recv( Abounds, si, mpi_double_precision, &
                       tProcInfo_G%size-1_ip, 0, tProcInfo_G%comm, &
@@ -1108,9 +1112,8 @@ contains
       real(kind=wp), contiguous, intent(inout) :: ac_rl(:), ac_il(:)
       type(tFieldValues), intent(in) :: field
 
-      integer(kind=ip) :: req, error, ij, si, sst, sse
+      integer(kind=ip) :: error, ij, si, sst, sse
       integer :: statr(MPI_STATUS_SIZE)
-      integer :: sendstat(MPI_STATUS_SIZE)
 
 !     One request per outstanding issend - a single scalar handle would
 !     be overwritten by each iteration, leaking every request but the last.
@@ -1806,7 +1809,7 @@ contains
     integer(kind=ip) :: yip, ij, bz2_globm, ctrecvs, cpolap, dum_recvs, &
                         maxbz2PB, bz2last
     integer(kind=ip), allocatable :: drecar(:)
-    integer :: error, req, nsnd_hs
+    integer :: error, nsnd_hs
     integer(kind=ip) :: izero_hs
 
 !   One request per outstanding issend - a single scalar handle would
@@ -1815,7 +1818,6 @@ contains
     integer, allocatable :: reqs(:), sendstats(:,:)
 
     integer :: statr(MPI_STATUS_SIZE)
-    integer :: sendstat(MPI_STATUS_SIZE)
 
     ! get buffer location
 
@@ -2687,150 +2689,6 @@ contains
 
 
 
-
-
-
-
-  subroutine redist2new(old_dist, new_dist, field_old, field_new)
-
-
-! Subroutine to redistribute the field values in field_old
-! to field_new. The layout of the field in field_old is
-! described in old_dist, and the layout of the new field
-! is described in new_dist.
-
-    ! inputs
-
-    integer(kind=ip), intent(in) :: old_dist(:,:), new_dist(:,:)
-    real(kind=wp), intent(inout) :: field_old(:), field_new(:)
-
-    ! local
-
-    integer(kind=ip) :: iproc_s, iproc_r
-    integer(kind=ip) :: st_ind_new, ed_ind_new, &
-                        st_ind_old, ed_ind_old, &
-                        nbase, obase
-    integer(kind=ip), allocatable :: send_ptrs(:,:)
-
-    integer :: error, req
-    integer :: statr(MPI_STATUS_SIZE)
-
-
-
-    allocate(send_ptrs(tProcInfo_G%size, 3))
-
-    ! calc overlaps from MPI process 'iproc_s',
-    ! then loop round, if size_olap>0 then if
-    ! rank==iproc_s send, else if rank==iproc_r
-    ! recv, unless iproc_r==iproc_s then just
-    ! direct assignment
-
-
-!    if (tProcInfo_G%qroot) print*, 'NOW, for new dist described by ', new_dist,'....', &
-!                               ' and old dist of ', old_dist
-
-    do iproc_s = 0, tProcInfo_G%size-1   !  maybe do iproc_s = rank, rank-1 (looped round....)
-
-      call golaps(old_dist(iproc_s+1,2), old_dist(iproc_s+1,3), new_dist, send_ptrs)
-
-!      if (tProcInfo_G%qroot) print*, 'olaps are ', send_ptrs, 'for old nodes ', &
-!          old_dist(iproc_s+1,2), 'to', old_dist(iproc_s+1,3)
-
-!      call mpi_barrier(tProcInfo_G%comm, error)
-
-      do iproc_r = 0, tProcInfo_G%size-1
-
-        if (send_ptrs(iproc_r+1,1) > 0 ) then
-
-          if ((tProcInfo_G%rank == iproc_r) .and. (iproc_r == iproc_s) ) then
-
-            ! assign directly
-
-            obase = old_dist(iproc_r+1, 2) - 1
-            nbase = new_dist(iproc_r+1, 2) - 1
-
-            st_ind_new = send_ptrs(iproc_r+1, 2) - nbase
-            st_ind_new = (st_ind_new - 1)* ntrnds_G + 1
-
-            ed_ind_new = send_ptrs(iproc_r+1, 3) - nbase
-            ed_ind_new = ed_ind_new * ntrnds_G
-
-            st_ind_old = send_ptrs(iproc_r+1, 2) - obase
-            st_ind_old = (st_ind_old - 1) * ntrnds_G + 1
-
-            ed_ind_old = send_ptrs(iproc_r+1, 3) - obase
-            ed_ind_old = ed_ind_old * ntrnds_G
-
-
-!            print*, 'AD st_ind_old = ', st_ind_old, ed_ind_old
-!            print*, 'AD st_ind_new = ', st_ind_new, ed_ind_new
-
-            field_new(st_ind_new:ed_ind_new) = field_old(st_ind_old:ed_ind_old)
-
-          else
-
-            obase = old_dist(iproc_s+1, 2) - 1
-            nbase = new_dist(iproc_r+1, 2) - 1
-
-            st_ind_new = send_ptrs(iproc_r+1, 2) - nbase
-            st_ind_new = (st_ind_new - 1)* ntrnds_G + 1
-
-            ed_ind_new = send_ptrs(iproc_r+1, 3) - nbase
-            ed_ind_new = ed_ind_new * ntrnds_G
-
-            st_ind_old = send_ptrs(iproc_r+1, 2) - obase
-            st_ind_old = (st_ind_old - 1) * ntrnds_G + 1
-
-            ed_ind_old = send_ptrs(iproc_r+1, 3) - obase
-            ed_ind_old = ed_ind_old * ntrnds_G
-
-
-            if (tProcInfo_G%rank == iproc_s) then
-
-!              print*, 'SD st_ind_old = ', st_ind_old, ed_ind_old, size(field_old), &
-!              send_ptrs(iproc_r+1,1)
-
-              call mpi_issend(field_old(st_ind_old:ed_ind_old), &
-                          send_ptrs(iproc_r+1,1)*ntrnds_G, &
-                          mpi_double_precision, iproc_r, 0, tProcInfo_G%comm, req, error)
-
-!              print*, 'SENDING', field_old(st_ind_old:ed_ind_old)
-
-            else if (tProcInfo_G%rank == iproc_r) then
-
-!              print*, 'SD st_ind_new = ', st_ind_new, ed_ind_new, size(field_new), &
-!                           send_ptrs(iproc_r+1,1)
-
-              call mpi_recv(field_new(st_ind_new:ed_ind_new), &
-                            send_ptrs(iproc_r+1,1)*ntrnds_G, &
-                            mpi_double_precision, iproc_s, 0, tProcInfo_G%comm, statr, error)
-
-!              print*, 'RECIEVED', field_new(st_ind_new:ed_ind_new)
-
-            end if
-
-            !if (tProcInfo_G%rank == iproc_s) call mpi_wait( req,sendstat,error )
-  !          call mpi_barrier(tProcInfo_G%comm, error)
-
-   !         call mpi_finalize(error)
-   !         stop
-
-
-          end if
-
-        end if
-
-      end do
-
-!    if (tProcInfo_G%rank == iproc_s) call mpi_wait( req,sendstat,error )
-
-    end do
-
-    deallocate(send_ptrs)
-
-    call mpi_barrier(tProcInfo_G%comm, error)
-
-   end subroutine redist2new
 
 
 
