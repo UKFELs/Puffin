@@ -1,0 +1,220 @@
+!> Unit tests for the kz2-plane boundary absorber (qAbsorbKz2, UKFELs/Puffin#201)
+!! - see absorb_kz2.f90 - and for the setup check that limits it to periodic
+!! meshes.
+!!
+!!  - absorbPlane never increases a plane's energy, at any frequency, and with
+!!    no absorption is exactly the inverse transverse transform;
+!!  - it damps light in the boundary layer and barely touches light far from it;
+!!  - steeper light is damped more, and higher frequencies less, at the rate
+!!    AbsorptionStep uses;
+!!  - absorbKEff is |kz2| in the diffracted band, stays finite at zero
+!!    frequency, and meets itself at the Nyquist edge in averaged mode;
+!!  - toKPlane undoes the inverse transform;
+!!  - chkAbsorbKz2 rejects a temporal mesh and a radial grid.
+!!
+!! No MPI.
+
+module testAbsorbKz2
+
+  use pFUnit
+  use puffin_kinds
+  use puffin_constants, only: pi
+  use AbsorbKz2, only: initAbsorbKz2, endAbsorbKz2, absorbPlane, toKPlane, absorbKEff, &
+                       absorbDamping
+  use checks, only: chkAbsorbKz2
+  use Globals, only: fieldMesh, iPeriodic, iTemporal, qAbsorbKz2, qRadial_G
+  use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX
+
+  implicit none
+
+  integer(kind=ip), parameter :: nx = 48_ip, ny = 40_ip, nb = 16_ip
+  real(kind=wp), parameter :: dx = 0.1_wp, h = 0.06_wp, kr = 100.0_wp
+
+contains
+
+  function modes(n) result(k)
+    integer(kind=ip), intent(in) :: n
+    real(kind=wp) :: k(n)
+    integer(kind=ip) :: i
+    do i = 1, n
+      k(i) = 2.0_wp * pi * real(merge(i - 1, i - 1 - n, i - 1 < (n + 1) / 2), wp) / (real(n, wp) * dx)
+    end do
+  end function modes
+
+  subroutine start(beta)
+    real(kind=wp), intent(in) :: beta
+    call endAbsorbKz2()
+    call initAbsorbKz2(nx, ny, dx, dx, nb, nb, beta, modes(nx), modes(ny), .false.)
+  end subroutine start
+
+  subroutine noise(A)
+    complex(C_DOUBLE_COMPLEX), intent(out) :: A(:,:)
+    real(kind=wp) :: a1(size(A,1), size(A,2)), a2(size(A,1), size(A,2))
+    call random_number(a1)
+    call random_number(a2)
+    A = cmplx(a1 - 0.5_wp, a2 - 0.5_wp, kind=wp)
+  end subroutine noise
+
+  !> (x, y) energy of a plane absorbPlane returned: undo its missing 1/(nx ny)
+  real(kind=wp) function outEnergy(A)
+    complex(C_DOUBLE_COMPLEX), intent(in) :: A(:,:)
+    outEnergy = sum(abs(A)**2) / real(nx * ny, wp)
+  end function outEnergy
+
+
+  @test
+  subroutine testNeverAmplifies()
+    complex(C_DOUBLE_COMPLEX) :: A(nx, ny)
+    real(kind=wp) :: kEff(6), beta(3), eIn
+    integer :: i, j, k
+
+    kEff = [0.0_wp, 1.0e-6_wp, 15.0_wp, 100.0_wp, 500.0_wp, 1000.0_wp]
+    beta = [0.1_wp, 1.0_wp, 1000.0_wp]
+    do j = 1, size(beta)
+      call start(beta(j))
+      do i = 1, size(kEff)
+        do k = 1, 5
+          call noise(A)
+          eIn = sum(abs(A)**2)
+          call absorbPlane(A, h, kEff(i))
+          @assertTrue(outEnergy(A) <= eIn * (1.0_wp + 1.0e-13_wp))
+        end do
+      end do
+    end do
+    call endAbsorbKz2()
+  end subroutine testNeverAmplifies
+
+
+  @test
+  subroutine testNoAbsorptionIsInverseTransform()
+    complex(C_DOUBLE_COMPLEX) :: A(nx, ny), B(nx, ny)
+
+    call start(0.0_wp)
+    call noise(A)
+    B = A
+    call absorbPlane(B, h, kr)
+    @assertEqual(sum(abs(A)**2), outEnergy(B), 1.0e-11_wp)
+    ! toKPlane takes it back, so its normalisation is right too
+    call toKPlane(B)
+    @assertEqual(0.0_wp, maxval(abs(B - A)), 1.0e-13_wp)
+    call endAbsorbKz2()
+  end subroutine testNoAbsorptionIsInverseTransform
+
+
+  !> A spot of light travelling at kx0, centred on node ic
+  subroutine spot(A, ic, kx0)
+    complex(C_DOUBLE_COMPLEX), intent(out) :: A(:,:)
+    integer(kind=ip), intent(in) :: ic
+    real(kind=wp), intent(in) :: kx0
+    integer(kind=ip) :: ix, iy
+    do iy = 1, ny
+      do ix = 1, nx
+        A(ix, iy) = exp(-((real(ix - ic, wp)**2 + real(iy - ny/2, wp)**2) / 8.0_wp)) * &
+                    exp(cmplx(0.0_wp, kx0 * real(ix, wp) * dx, kind=wp))
+      end do
+    end do
+    call toKPlane(A)
+    A = A * real(nx * ny, wp)     ! as FFTW's forward transform leaves it
+  end subroutine spot
+
+  !> Fraction of the spot's energy one step removes
+  real(kind=wp) function lost(ic, kx0, kEff)
+    integer(kind=ip), intent(in) :: ic
+    real(kind=wp), intent(in) :: kx0, kEff
+    complex(C_DOUBLE_COMPLEX) :: A(nx, ny)
+    real(kind=wp) :: eIn
+    call spot(A, ic, kx0)
+    eIn = sum(abs(A)**2)
+    call absorbPlane(A, h, kEff)
+    lost = 1.0_wp - outEnergy(A) / eIn
+  end function lost
+
+
+  @test
+  subroutine testWhereAngleAndFrequency()
+    real(kind=wp) :: k1
+    call start(1.0_wp)
+    k1 = 15.0_wp
+
+    ! In the layer, not in the middle of the mesh
+    @assertTrue(lost(2_ip, k1, kr) > 1.0e-3_wp)
+    @assertTrue(lost(nx/2, k1, kr) < 1.0e-3_wp * lost(2_ip, k1, kr))
+    ! Steeper light more, higher harmonics less
+    @assertTrue(lost(2_ip, 2.0_wp * k1, kr) > 1.3_wp * lost(2_ip, k1, kr))
+    @assertTrue(lost(2_ip, k1, 3.0_wp * kr) < 0.7_wp * lost(2_ip, k1, kr))
+    call endAbsorbKz2()
+  end subroutine testWhereAngleAndFrequency
+
+
+  @test
+  subroutine testDampingRate()
+    ! AbsorptionStep's factor, for kx, ky = 20, 7 at the third harmonic
+    @assertEqual(exp(-h * 1.5_wp * 27.0_wp / sqrt(600.0_wp)), &
+                 absorbDamping(h, 1.5_wp, 20.0_wp, 300.0_wp) * &
+                 absorbDamping(h, 1.5_wp, 7.0_wp, 300.0_wp), 1.0e-14_wp)
+    ! Zero frequency on a mesh with no cutoff is left alone
+    @assertEqual(1.0_wp, absorbDamping(h, 1.0_wp, 20.0_wp, 0.0_wp), 0.0_wp)
+  end subroutine testDampingRate
+
+
+  @test
+  subroutine testKEff()
+    real(kind=wp), parameter :: c = 0.3_wp * kr, kN = 10.0_wp * kr
+    real(kind=wp) :: kCar, kNa
+
+    ! The physical frequency, for either sign, at and above resonance
+    @assertEqual(1.0_wp, absorbKEff(kr, kr, kN, c) / kr, 2.0e-4_wp)
+    @assertEqual(3.0_wp, absorbKEff(3.0_wp * kr, 3.0_wp * kr, kN, c) / kr, 1.0e-5_wp)
+    @assertEqual(absorbKEff(kr, kr, kN, c), absorbKEff(-kr, -kr, kN, c), 0.0_wp)
+    @assertEqual(9.0_wp, absorbKEff(9.0_wp * kr, 9.0_wp * kr, kN, c) / kr, 1.0e-5_wp)
+    ! Finite at zero frequency; exact with no cutoff
+    @assertEqual(0.5_wp * c, absorbKEff(0.0_wp, 0.0_wp, kN, c), 1.0e-12_wp)
+    @assertEqual(0.0_wp, absorbKEff(0.0_wp, 0.0_wp, kN, 0.0_wp), 0.0_wp)
+    @assertEqual(kr, absorbKEff(kr, kr, kN, 0.0_wp), 1.0e-12_wp)
+
+    ! Averaged mode, third-harmonic band: physical wavenumber in the middle of
+    ! the band, and the two mesh edges meet
+    kCar = -3.0_wp * kr
+    kNa = 0.5_wp * kr
+    @assertEqual(3.0_wp, absorbKEff(kCar, 0.0_wp, kNa, c) / kr, 1.0e-5_wp)
+    @assertEqual(2.7_wp, absorbKEff(kCar + 0.3_wp * kr, 0.3_wp * kr, kNa, c) / kr, 1.0e-5_wp)
+    @assertEqual(absorbKEff(kCar - kNa, -kNa, kNa, c), absorbKEff(kCar + kNa, kNa, kNa, c), 1.0e-9_wp)
+  end subroutine testKEff
+
+
+  @test
+  subroutine testChkAbsorbKz2()
+    integer(kind=ip) :: mesh0
+    logical :: q0, qRad0, qOK
+
+    mesh0 = fieldMesh
+    q0 = qAbsorbKz2
+    qRad0 = qRadial_G
+    qRadial_G = .false.
+
+    qAbsorbKz2 = .true.
+    fieldMesh = iPeriodic
+    call chkAbsorbKz2(.false., .true., qOK)
+    @assertTrue(qOK)
+    qRadial_G = .true.
+    call chkAbsorbKz2(.false., .true., qOK)
+    @assertFalse(qOK)
+    qRadial_G = .false.
+    fieldMesh = iTemporal
+    call chkAbsorbKz2(.false., .true., qOK)
+    @assertFalse(qOK)
+    ! Unused in 1D, without diffraction, or when off
+    call chkAbsorbKz2(.true., .true., qOK)
+    @assertTrue(qOK)
+    call chkAbsorbKz2(.false., .false., qOK)
+    @assertTrue(qOK)
+    qAbsorbKz2 = .false.
+    call chkAbsorbKz2(.false., .true., qOK)
+    @assertTrue(qOK)
+
+    fieldMesh = mesh0
+    qAbsorbKz2 = q0
+    qRadial_G = qRad0
+  end subroutine testChkAbsorbKz2
+
+end module testAbsorbKz2

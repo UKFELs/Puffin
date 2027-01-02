@@ -26,7 +26,8 @@ use Globals, only: nspinDX, nspinDY, iRedNodesX_G, iRedNodesY_G, fieldMesh, sper
   iFieldSeedType_G, iSimpleSeed_G, iReadH5Field_G, TrLdMeth_G, sKBetaXSF_G, sKBetaYSF_G, &
   qUndEnds_G, qhdf5_G, sRedistLen_G, iRedistStp_G, tArrayA, tArrayZ, iWriteNthSteps, cmd_call_G, &
   zBFile_G, zSFile_G, ioutInfo_G, qDiffraction_G, qFilter, qResume, qWrite, qscaled_G, &
-  qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp, iDiffHalo, &
+  qAbsorbRealSpace, qAbsorbFused, qAbsorbKz2, qSmoothFilter, qDiffLocal, qDiffBlend, &
+  sFiltDamp, iDiffHalo, &
   qRadial_G, NR_G, iMaxAzimMode_G, nModes_G, nspinDR, iRadialCoreNodes_G, iRadialBoundNodes_G, &
   iRadialDiffMethod_G, iRadialCNSubsteps_G, sFModelLengthR_G, sRadialStretch_G, &
   qInitWrLat_G, qDumpEnd_G, qAveraged_G, sLambdarPerCell_G, iAvgHarmonics_G, nAvgHarmMax_CG
@@ -304,7 +305,7 @@ subroutine read_in(zfilename, &
 namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
                  qElectronFieldCoupling, qFocussing, &
                  qDiffraction, qFilter, qAbsorbRealSpace, qAbsorbFused, qUndEnds, &
-                 qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp, iDiffHalo, &
+                 qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp, iDiffHalo, qAbsorbKz2, &
                  q_noise, qDump, qResume, qSeparateFiles, &
                  qFormattedFiles, qWriteZ, qWriteA, &
                  qWritePperp, qWriteP2, qWriteZ2, &
@@ -348,6 +349,7 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
   qFilter = .true.
   qAbsorbRealSpace = .false.
   qAbsorbFused = .false.
+  qAbsorbKz2 = .false.
   qSmoothFilter = .false.
   qDiffLocal = .false.
   qDiffBlend = .false.

@@ -1344,7 +1344,11 @@ Logical. If {\bf .true.}, the diffraction step's high-pass filter rolls off smoo
 
 {\bf qDiffLocal}
 
-Logical. If {\bf .true.}, each MPI process diffracts its own slab of the field in $\bar{z}_2$, extended by a halo of {\bf iDiffHalo} nodes from its neighbours on each side, instead of taking part in a Fourier transform of the whole mesh. This is faster on long meshes, and approximate: the halo must hold the diffraction filter's kernel in $\bar{z}_2$, so use it with {\bf qSmoothFilter = .true.}. It also selects an absorbing boundary applied in real space. On one process the whole mesh is transformed as usual. (Prototype) [.false.]
+Logical. If {\bf .true.}, each MPI process diffracts its own slab of the field in $\bar{z}_2$, extended by a halo of {\bf iDiffHalo} nodes from its neighbours on each side, instead of taking part in a Fourier transform of the whole mesh. This is faster on long meshes, and approximate: the halo must hold the diffraction filter's kernel in $\bar{z}_2$, so use it with {\bf qSmoothFilter = .true.}. It also selects an absorbing boundary applied in real space, unless {\bf qAbsorbKz2} is set. On one process the whole mesh is transformed as usual. (Prototype) [.false.]
+
+{\bf qAbsorbKz2}
+
+Logical. If {\bf .true.}, the transverse absorbing boundary is applied to each $k_{z2}$ plane of the field in turn, damping each mode at a rate proportional to {\bf sBeta}$(|k_x| + |k_y|)/\sqrt{2|k_{z2}|}$, as the default boundary does. It needs only transverse Fourier transforms, so {\bf qDiffLocal} can use it, where the real-space boundary that {\bf qDiffLocal} otherwise selects damps all angles and frequencies alike. Takes precedence over {\bf qAbsorbRealSpace} and {\bf qAbsorbFused}. Periodic Cartesian meshes only: a run with a temporal mesh or {\bf qRadial} is rejected at setup. (Prototype) [.false.]
 
 {\bf qDiffBlend}
 

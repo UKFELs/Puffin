@@ -22,7 +22,8 @@ use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, 
                    iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
                    qSmoothFilter, sperwaves_G, qOneD_G, qDiffLocal, iDiffHalo, &
                    qRadial_G, NR_G, iMaxAzimMode_G, iRadialBoundNodes_G, iRadialDiffMethod_G, &
-                   iRadialCNSubsteps_G, sRadialStretch_G, iRadialCoreNodes_G, nspinDR
+                   iRadialCNSubsteps_G, sRadialStretch_G, iRadialCoreNodes_G, nspinDR, &
+                   qAbsorbKz2
 use RadialGrid, only: iRadialDiffCN_CG, iRadialDiffDHT_CG
 use puffin_mpiInfo, only: tProcInfo_G
 use particleFunctions, only: iTopHatDistribution_CG, gaussian
@@ -36,7 +37,8 @@ implicit none (type, external)
 private
 
 public :: checkparameters, chkAveraged, chkAvgLattice, chkAvgMesh, getAvgBandGap, chkSmoothFilter, &
-          noDiffFilterCutoff, chkDiffHalo, chkTransBoundary, minTransNodes, chkRadial
+          noDiffFilterCutoff, chkDiffHalo, chkTransBoundary, minTransNodes, chkRadial, &
+          chkAbsorbKz2
 
 
 contains
@@ -315,6 +317,48 @@ subroutine chkDiffHalo(qOneD, qDiffraction, qOK)
   end if
 
 end subroutine chkDiffHalo
+
+
+!> Reject the kz2-plane boundary absorber (qAbsorbKz2) on a temporal mesh. It
+!> applies the boundary mask in (x, y, kz2), which needs a mask that does not
+!> depend on z2, and a temporal mesh has an absorbing layer at one end of z2.
+!> Reject it on a radial grid too: it damps by kx and ky, and that grid has its
+!> own absorber.
+!> @param[in] qOneD 1D run
+!> @param[in] qDiffraction Diffraction on
+!> @param[out] qOK False if the setup is rejected
+
+subroutine chkAbsorbKz2(qOneD, qDiffraction, qOK)
+
+  logical, intent(in) :: qOneD, qDiffraction
+  logical, intent(out) :: qOK
+
+  qOK = .true.
+  if (.not. qAbsorbKz2) return
+  if (qOneD .or. (.not. qDiffraction)) return
+
+  if (qRadial_G) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a)", " ERROR: qAbsorbKz2 cannot be used with qRadial = .true.: it works in kx and ky,"
+      print "(a)", "   and the radial grid has its own absorber. Set qAbsorbKz2 = .false.."
+    end if
+    call log_error("qAbsorbKz2 is incompatible with qRadial = .true..", tErrorLog_G)
+    return
+  end if
+
+  if (fieldMesh == iPeriodic) return
+
+  qOK = .false.
+  if (tProcInfo_G%qRoot) then
+    print "(a)", " ERROR: qAbsorbKz2 needs a periodic field mesh (meshType = 1)."
+    print "(a)", "   A temporal mesh also absorbs at one end of z2, which this absorber does"
+    print "(a)", "   not do yet. Set qAbsorbKz2 = .false. for this run."
+  end if
+  call log_error("qAbsorbKz2 needs a periodic field mesh (meshType = 1); set it "// &
+                 ".false. on a temporal mesh.", tErrorLog_G)
+
+end subroutine chkAbsorbKz2
 
 
 subroutine chkFldBnds(qF, qR, sig, sigEj, cen)

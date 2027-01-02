@@ -35,7 +35,7 @@ public :: ata_G, c, chic_disp, chic_slip, chic_zbar, cmd_call_G, dadz_w, delmz, 
            numOfDrifts, numOfModulations, numOfQuads, numOfUnds, NX_G, NY_G, NZ2_G, outnodex_G, &
            outnodey_G, pi, procelectrons_G, q_e, qDiffraction_G, qDump_G, qDumpEnd_G, &
            qElectronFieldCoupling_G, qElectronsEvolve_G, qEquiXY_G, qFieldEvolve_G, qFilter, &
-           qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, qDiffBlend, &
+           qAbsorbRealSpace, qAbsorbFused, qAbsorbKz2, qSmoothFilter, qDiffLocal, qDiffBlend, &
            sFiltDamp, iDiffHalo, &
            qFixCharge_G, qFMesh_G, qFocussing_G, qhdf5_G, qInitWrLat_G, qMatchS_G, qMod_G, &
            qAveraged_G, qOneD_G, qRadial_G, qResume, qResume_G, &
@@ -405,6 +405,11 @@ logical   ::  qAbsorbRealSpace   ! Absorb at the mesh boundary with a local
 logical   ::  qAbsorbFused       ! Spectral boundary absorber done in the same
                                  ! trip to k-space as diffraction: 3 global FFTs
                                  ! per step instead of 4. Absorbs, then diffracts.
+
+logical   ::  qAbsorbKz2         ! Spectral boundary absorber applied to each kz2
+                                 ! plane, needing only transverse FFTs, so that
+                                 ! qDiffLocal can use it. Periodic mesh only.
+                                 ! See absorb_kz2.f90.
 
 logical   ::  qSmoothFilter      ! Replace the hard high-pass cut with a smooth
                                  ! roll-off. Below it the field is not diffracted;
