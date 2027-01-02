@@ -38,7 +38,8 @@ public :: ata_G, c, chic_disp, chic_slip, chic_zbar, cmd_call_G, dadz_w, delmz, 
            qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, qDiffBlend, &
            sFiltDamp, iDiffHalo, &
            qFixCharge_G, qFMesh_G, qFocussing_G, qhdf5_G, qInitWrLat_G, qMatchS_G, qMod_G, &
-           qAveraged_G, qOneD_G, qRadial_G, qResume, qResume_G, qRndEj_G, qRndFj_G, qscaled_G, qsdds_G, &
+           qAveraged_G, qOneD_G, qRadial_G, qResume, qResume_G, &
+           qRndEj_G, qRndFj_G, qscaled_G, qsdds_G, &
            quad_fx, quad_fy, qUndEnds_G, qUseEmit_G, qWrite, r_area_G, r_c_G, r_dr_G, r_f_G, &
            r_mask_G, s_chi_bar_G, s_Normalised_chi_G, &
            sBeta_G, seedend, sElGam_G, sElPX_G, sElPY_G, sElX_G, sElY_G, sElZ2_G, sfilt, &

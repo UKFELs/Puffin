@@ -661,7 +661,8 @@ subroutine chkRadial(qOneD, qDiffraction, qResumeIn, qOK)
     return
   end if
 
-  if (qAveraged_G .and. any((iAvgHarmonics_G > 0_ip) .and. (mod(iAvgHarmonics_G, 2_ip) == 0_ip))) then
+  if (qAveraged_G .and. &
+      any((iAvgHarmonics_G > 0_ip) .and. (mod(iAvgHarmonics_G, 2_ip) == 0_ip))) then
     qOK = .false.
     if (tProcInfo_G%qRoot) then
       print "(a)", " ERROR: qRadial = .true. does not yet support even harmonics in averaged mode."

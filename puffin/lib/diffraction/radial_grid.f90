@@ -395,7 +395,8 @@ contains
 
     case (iRadialDiffDHT_CG)
       ! Scaffold for follow-up Discrete Hankel Transform solver (UKFELs/Puffin#202).
-      error stop "RadialGrid: Discrete Hankel Transform solver (iRadialDiffMethod = 2) is not yet implemented"
+      error stop "RadialGrid: Discrete Hankel Transform solver " // &
+                 "(iRadialDiffMethod = 2) is not yet implemented"
 
     case default
       error stop "RadialGrid: unknown iRadialDiffMethod"
