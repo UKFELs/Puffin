@@ -16,13 +16,13 @@ use puffin_kinds, only: WP, IP
 use ArrayFunctions, only: tErrorLog_G, log_error
 use Globals, only: NX_G, NY_G, NZ2_G, ntrndsi_G, nspinDX, nspinDY, sLengthOfElmX_G, &
   sLengthOfElmY_G, sLengthOfElmZ2_G, procelectrons_G, iNumberElectrons_G, qElectronsEvolve_G, &
-  qFieldEvolve_G, qElectronFieldCoupling_G
+  qFieldEvolve_G, qElectronFieldCoupling_G, qRadial_G, ntrnds_G
 use Equations, only: dgamdz_f, dxdz_f, dydz_f, dz2dz_f, getelecderivs, &
   adjundplace, sInv2rho, sp2, sField4ElecReal, sField4ElecImag, bxu, byu, bzu
 use rhs_vars, only: p_nodes, lis_GR
 use wigglerVar, only: getalpha
 use FiElec1D, only: getinterps_1d, getffelecs_1d, getsource_1d
-use FiElec, only: getinteract_3d, getinteract_3d_slope
+use FiElec, only: getinteract_3d, getinteract_3d_slope, getinteract_cyl
 use gtop2, only: getp2, getp2avg
 use averaging, only: tAvgCoupling, getAvgCoupling, getResonantMomentum, &
   getResonantMomentumEven, tAvgFocusing, getAvgFocusCoef, getAvgFocusing
@@ -279,6 +279,10 @@ contains
           call getSource_1D(sDADzr(:,ie), sDADzi(:,ie), sprRes(:,ie), spiRes(:,ie), &
                             sgam, ctx%frame%eta)
         end if
+      else if (qRadial_G) then
+        call getInteract_Cyl(sx, sy, sz2, sAr(:,ie), sAi(:,ie), &
+                             sDADzr(:,ie), sDADzi(:,ie), sprRes(:,ie), spiRes(:,ie), &
+                             sgam, ctx%frame%eta, ctx%flags, ctx%field)
       else
         call getInteract_3D(sx, sy, sz2, sAr(:,ie), sAi(:,ie), &
                             sDADzr(:,ie), sDADzi(:,ie), sprRes(:,ie), spiRes(:,ie), &
@@ -304,6 +308,9 @@ contains
         call getFFelecs_1D(sAr(:,1), sAi(:,1))
         call getSource_1D(sDADzr(:,1), sDADzi(:,1), spr, spi, sgam, ctx%frame%eta)
       end if
+    else if (qRadial_G) then
+      call getInteract_Cyl(sx, sy, sz2, sAr(:,1), sAi(:,1), sDADzr(:,1), sDADzi(:,1), &
+                           spr, spi, sgam, ctx%frame%eta, ctx%flags, ctx%field)
     else
       call getInteract_3D(sx, sy, sz2, sAr(:,1), sAi(:,1), sDADzr(:,1), sDADzi(:,1), &
                           spr, spi, sgam, ctx%frame%eta, ctx%flags, ctx%field)

@@ -26,7 +26,11 @@ module Setup
      sElX_G, sElY_G, sElZ2_G, sElPX_G, sElPY_G, sElGam_G, sZlSt_G, tInitData_G, sKBetaXSF_G, &
      sKBetaYSF_G, ffact, start_step, sStepSize, nSteps, sRedistLen_G, tArrayE, tArrayA, tArrayZ, &
      iWriteNthSteps, iIntWriteNthSteps, zFileName_G, ioutInfo_G, frecvs, fdispls, qDiffraction_G, &
-     qResume_G, qResume, qWrite, qOneD_G, qscaled_G, qAveraged_G, iAvgHarmonics_G
+     qResume_G, qResume, qWrite, qOneD_G, qscaled_G, qAveraged_G, iAvgHarmonics_G, &
+     qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, iRadialCoreNodes_G, iRadialBoundNodes_G, &
+     sFModelLengthR_G, sRadialStretch_G, sRadialDr0_G, r_f_G, r_c_G, r_dr_G, r_area_G, r_mask_G, &
+     iRedNodesX_G
+   use RadialGrid, only: buildRadialGrid, radialMask
    use averaging, only: getAvgBands
    use Read_data, only: read_in, filenamenoextension, initializeprocessors, &
      readh5fieldfilesingledump
@@ -82,7 +86,8 @@ contains
       type(tSimulationContext), intent(inout) :: ctx
       logical, intent(out) :: qOK
 
-      integer(kind=ip) :: nOutOfBand
+      integer(kind=ip) :: nOutOfBand, nCoreIn
+      real(kind=wp) :: dr0Core
 
 !     Set error flag
 
@@ -206,6 +211,10 @@ contains
       end if
 
 
+      if (qRadial_G .and. sFModelLengthR_G <= 0.0_wp) then
+         sFModelLengthR_G = 0.5_wp * sFieldModelLength(iX_CG)
+      end if
+
       sA0_Re = sqrt(2.0_wp*sA0_Re)
       sA0_Im = sqrt(2.0_wp*sA0_Im)  ! Convert intensity to peak field magnitude
 
@@ -285,6 +294,45 @@ contains
             sLengthOfElm(iY_CG) = sLengthOfElmY_G
 
             delta_G = sLengthOfElmX_G*sLengthOfElmY_G*sLengthOfElmZ2_G
+
+         end if
+
+         if (qRadial_G) then
+
+            if (iRadialCoreNodes_G > 0_ip) then
+               nCoreIn = iRadialCoreNodes_G
+            else if (sRadialStretch_G > 1.0_wp) then
+               nCoreIn = max(10_ip, min(max(iRedNodesX_G / 2_ip, 10_ip), &
+                                        NR_G - iRadialBoundNodes_G))
+            else
+               nCoreIn = NR_G
+            end if
+
+            if (qSimple .and. qFMesh_G) then
+               dr0Core = max(sLengthOfElmX_G, sLengthOfElmY_G)
+               call buildRadialGrid(NR_G, nCoreIn, sRadialStretch_G, sFModelLengthR_G, &
+                                    r_f_G, r_c_G, r_dr_G, r_area_G, iRadialCoreNodes_G, &
+                                    dr0In=dr0Core)
+            else
+               call buildRadialGrid(NR_G, nCoreIn, sRadialStretch_G, sFModelLengthR_G, &
+                                    r_f_G, r_c_G, r_dr_G, r_area_G, iRadialCoreNodes_G)
+            end if
+
+            sRadialDr0_G = r_dr_G(1)
+            allocate(r_mask_G(NR_G))
+            call radialMask(r_c_G, NR_G, iRadialBoundNodes_G, r_mask_G)
+
+            sFieldModelLength(iX_CG) = 2.0_wp * sFModelLengthR_G
+            sFieldModelLength(iY_CG) = 2.0_wp * sFModelLengthR_G
+            sLengthOfElm(iX_CG) = sRadialDr0_G
+            sLengthOfElm(iY_CG) = sRadialDr0_G
+
+            if ((tProcInfo_G%qRoot) .and. (ioutInfo_G > 0)) then
+               print "(a,i0,a,i0,a,i0,a,es11.4,a,es11.4)", &
+                     " Radial grid: NR = ", NR_G, ", M = ", iMaxAzimMode_G, &
+                     " (", nModes_G, " modes), R_max = ", sFModelLengthR_G, &
+                     ", dr0 = ", sRadialDr0_G
+            end if
 
          end if
 
@@ -390,7 +438,15 @@ contains
 !    Define the rescaling parameter "ffact" for rescaling
 !    backwards transform data.
 
-      if (fieldMesh == iPeriodic) then
+      if (qRadial_G) then
+
+         if (fieldMesh == iPeriodic) then
+            ffact = real(iNodes(iZ2_CG) - 1_ip, kind=wp)
+         else
+            ffact = real(iNodes(iZ2_CG), kind=wp)
+         end if
+
+      else if (fieldMesh == iPeriodic) then
 
          ffact = real(iNodes(iX_CG), kind=wp) * &
             real(iNodes(iY_CG), kind=wp) * &
@@ -415,6 +471,15 @@ contains
 
             IF (tTransInfo_G%loc_nz2_aft_trans/=0) THEN
                ALLOCATE(kz2_loc_G(0:tTransInfo_G%loc_nz2_aft_trans-1))
+            END IF
+
+         ELSE IF (qRadial_G) THEN
+            ALLOCATE(kx_G(1), ky_G(1))
+            kx_G = 0.0_wp
+            ky_G = 0.0_wp
+
+            IF (tTransInfo_G%loc_nz2/=0) THEN
+               ALLOCATE(kz2_loc_G(0:tTransInfo_G%loc_nz2-1))
             END IF
 
          ELSE
@@ -563,6 +628,12 @@ contains
             END IF
          END IF
       END IF
+
+      if (allocated(r_f_G)) deallocate(r_f_G)
+      if (allocated(r_c_G)) deallocate(r_c_G)
+      if (allocated(r_dr_G)) deallocate(r_dr_G)
+      if (allocated(r_area_G)) deallocate(r_area_G)
+      if (allocated(r_mask_G)) deallocate(r_mask_G)
 
 !    Clear FFTW plans
 

@@ -1,0 +1,37 @@
+!!!!!!!!!!!!!!  radial_m0_global: cylindrical M=0 global 1D-z2 FFT + CN  !!!!!!!!!!!!!!
+!!
+!!  Cylindrical counterpart of diff_smooth_rs.in: NR = 36, M = 0 (1 mode),
+!!  216 temporal z2 nodes, 3 periods, 8000 MPs, smooth filter + real-space
+!!  absorber. Global 1D z2 FFT + Crank-Nicolson radial diffraction.
+!!
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+&MDATA
+ qOneD                  = .false.
+ qRadial                = .true.
+ iNumNodesR             = 36
+ iMaxAzimMode           = 0
+ iRadialBoundNodes      = 16
+ iRadialDiffMethod      = 1
+ nodesPerLambdar        = 9
+ sFModelLengthX         = 30.0
+ sFModelLengthY         = 30.0
+ sFModelLengthZ2        = 1.87
+ iRedNodesX             = 11
+ iRedNodesY             = 11
+ zundType               = 'helical'
+ qSmoothFilter          = .true.
+ qAbsorbRealSpace       = .true.
+ srho                   = 0.00555
+ sgamma_r               = 700.0
+ saw                    = 1.0
+ lambda_w               = 0.025
+ stepsPerPeriod         = 30
+ nPeriods               = 3
+ seed_file              = 'inputs/3D/diff_cse_seed.in'
+ beam_file              = 'inputs/3D/diff_cse_beam.in'
+ iWriteNthSteps         = 90
+ iWriteIntNthSteps      = 30
+ iRandSeed              = 20260810
+ qMeasure               = .false.
+ /

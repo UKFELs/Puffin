@@ -16,13 +16,16 @@ module PDiff
 
 use puffin_kinds, only: WP, IP
 use puffin_mpiInfo, only: tProcInfo_G
-use transforms, only: tr_time_s, tr_time_e, Afftw, transform, tTransInfo_G, pi
+use transforms, only: tr_time_s, tr_time_e, Afftw, transform, transform_radialz2, &
+  tTransInfo_G, pi
 use masks, only: getmask, getz2mask
 use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, &
   sLengthOfElmZ2_G, seedend, kx_G, ky_G, kz2_loc_G, sBeta_G, sfilt, fieldMesh, iPeriodic, &
   sperwaves_G, sElZ2_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, &
-  qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp
-use LocalDiff, only: applySmoothSlice, LocalDiffraction, setupLocalDiff
+  qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp, qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, &
+  r_f_G, r_c_G, r_dr_G, r_mask_G, sRadialDr0_G, iRadialCNSubsteps_G, iRadialDiffMethod_G
+use LocalDiff, only: applySmoothSlice, LocalDiffraction, setupLocalDiff, filterCutoff
+use RadialGrid, only: buildRadialLaplacian, applyRadialSliceMethod
 use puffin_fftwInfo, only: fftw_alloc_complex, fftw_free
 use IO, only: tErrorLog_G, log_error
 use parafield, only: redist2fftwlt, redistbackfft
@@ -45,6 +48,10 @@ public :: diffractim, IP, tProcInfo_G, WP
 
 type(C_PTR) :: bdata
 complex(C_DOUBLE_COMPLEX), pointer :: Bfftw(:,:,:) => null()
+
+! Cached radial Laplacian tridiagonals for global cylindrical diffraction
+logical, save :: qRadialLapInit = .false.
+real(kind=wp), allocatable, save :: rSubG(:,:), rDiagG(:,:), rSupG(:,:)
 
 
 
@@ -311,7 +318,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
   type(tSimulationContext), intent(inout) :: ctx
   logical, intent(out)  ::  qOK
 
-  integer(kind=ip) :: ntrh, ix, iy, iz
+  integer(kind=ip) :: ntrh, ix, iy, iz, n1, n2
   real(kind=wp) :: kz2Carrier, kRef, rate
   real(kind=wp), allocatable :: carriers(:)
   logical :: qOKL, qAbsRS
@@ -352,15 +359,16 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
   end if
 
 
-!  sA_local = 0.0_wp
-  ntrh = NX_G * NY_G
+  n1 = merge(NR_G, NX_G, qRadial_G)
+  n2 = merge(nModes_G, NY_G, qRadial_G)
+  ntrh = n1 * n2
 
   do iz = 1, tTransInfo_G%loc_nz2
-    do iy = 1, NY_G
-      do ix = 1, NX_G
+    do iy = 1, n2
+      do ix = 1, n1
 
-        Afftw(ix,iy,iz) = CMPLX(sAr(ix + nx_g*(iy-1) + ntrh*(iz-1)), &
-                     sAi(ix + nx_g*(iy-1) + ntrh*(iz-1)), C_DOUBLE_COMPLEX)
+        Afftw(ix,iy,iz) = CMPLX(sAr(ix + n1*(iy-1) + ntrh*(iz-1)), &
+                     sAi(ix + n1*(iy-1) + ntrh*(iz-1)), C_DOUBLE_COMPLEX)
 
       end do
     end do
@@ -417,11 +425,33 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
 
     kRef = abs(kz2Carrier)
     if (kRef == 0.0_wp) kRef = 1.0_wp / (2.0_wp * ctx%frame%rho)
-    call AbsorbRealSpace(Afftw, h, kRef)
+    if (qRadial_G) then
+      call AbsorbRadialRealSpace(Afftw, h, kRef)
+    else
+      call AbsorbRealSpace(Afftw, h, kRef)
+    end if
 
     call Get_time(tr_time_e)
     if ((tProcInfo_G%qroot) .and. (ioutInfo_G > 2)) then
       print*," absorption step took... ", tr_time_e-tr_time_s
+    end if
+
+    goto 1500
+
+  end if
+
+!     Cylindrical / radial global diffraction: 1D FFT in z2 + per-kz2 radial
+!     Crank-Nicolson (or scaffolded DHT) solve + radial/z2 absorption.
+
+  if (qRadial_G) then
+
+    kRef = abs(kz2Carrier)
+    if (kRef == 0.0_wp) kRef = 1.0_wp / (2.0_wp * ctx%frame%rho)
+    call RadialDiffractionGlobal(h, kz2Carrier, kRef, rate, qAbsRS)
+
+    call Get_time(tr_time_e)
+    if ((tProcInfo_G%qroot) .and. (ioutInfo_G > 2)) then
+      print*," radial diffraction took... ", tr_time_e-tr_time_s
     end if
 
     goto 1500
@@ -508,11 +538,11 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
 1500 continue
 
   do iz = 1, tTransInfo_G%loc_nz2
-    do iy = 1, NY_G
-      do ix = 1, NX_G
+    do iy = 1, n2
+      do ix = 1, n1
 
-        sAr(ix + nx_g*(iy-1) + ntrh*(iz-1)) = real(Afftw(ix,iy,iz), kind=wp)
-        sAi(ix + nx_g*(iy-1) + ntrh*(iz-1)) = aimag(Afftw(ix,iy,iz))
+        sAr(ix + n1*(iy-1) + ntrh*(iz-1)) = real(Afftw(ix,iy,iz), kind=wp)
+        sAi(ix + n1*(iy-1) + ntrh*(iz-1)) = aimag(Afftw(ix,iy,iz))
 
       end do
     end do
@@ -951,6 +981,124 @@ SUBROUTINE AbsorbRealSpace(sAl, h, kRef)
   deallocate(mask, mask_z2, dampxy)
 
 END SUBROUTINE AbsorbRealSpace
+
+
+!> Global cylindrical / radial diffraction step: 1D z2 FFT -> radial
+!> Crank-Nicolson (or future DHT) solve per local kz2 slice -> inverse 1D z2
+!> FFT -> radial/z2 boundary absorption.
+!>
+!> When qAbsRS is false and sBeta_G > 0, radial absorption is Strang-split
+!> directly inside Crank-Nicolson with frequency-dependent rate
+!>   sBeta * (pi / dr0) / sqrt(|2 kz2p|) * r_mask_G(r),
+!> requiring zero extra FFTs, and z2 tail absorption is applied in real space.
+!> When qAbsRS is true, both radial and z2 absorption are applied in real space
+!> at kRef so global and qDiffLocal runs share identical absorber physics.
+
+subroutine RadialDiffractionGlobal(h, kz2Carrier, kRef, rate, qAbsRS)
+
+  real(kind=wp), intent(in) :: h, kz2Carrier, kRef, rate
+  logical, intent(in) :: qAbsRS
+
+  integer(kind=ip) :: m, iz, loc_nz2
+  real(kind=wp) :: cutoff, kz2p, kBarR, z2Rate
+  real(kind=wp) :: dampRate(NR_G)
+  real(kind=wp), allocatable :: mask_z2(:)
+
+  if (.not. qRadialLapInit) then
+    allocate(rSubG(NR_G, 0:iMaxAzimMode_G), rDiagG(NR_G, 0:iMaxAzimMode_G), &
+             rSupG(NR_G, 0:iMaxAzimMode_G))
+    do m = 0_ip, iMaxAzimMode_G
+      call buildRadialLaplacian(r_f_G, r_c_G, r_dr_G, NR_G, m, &
+                                rSubG(:, m), rDiagG(:, m), rSupG(:, m))
+    end do
+    qRadialLapInit = .true.
+  end if
+
+  call Transform_RadialZ2(.true., Afftw)
+
+  loc_nz2 = tTransInfo_G%loc_nz2
+  cutoff = filterCutoff()
+  kBarR = pi / sRadialDr0_G
+
+  do iz = 0_ip, loc_nz2 - 1_ip
+    kz2p = kz2_loc_G(iz) + kz2Carrier
+    if ((.not. qAbsRS) .and. (sBeta_G > 0.0_wp) .and. (kz2p /= 0.0_wp)) then
+      dampRate = (sBeta_G * kBarR / sqrt(abs(2.0_wp * kz2p))) * r_mask_G
+      call applyRadialSliceMethod(Afftw(:, :, iz + 1_ip), NR_G, iMaxAzimMode_G, &
+                                  rSubG, rDiagG, rSupG, sRadialDr0_G, &
+                                  h, kz2p, kz2_loc_G(iz), pi / sLengthOfElmZ2_G, &
+                                  cutoff, qSmoothFilter, qFilter, rate, &
+                                  iRadialCNSubsteps_G, iRadialDiffMethod_G, dampRate)
+    else
+      call applyRadialSliceMethod(Afftw(:, :, iz + 1_ip), NR_G, iMaxAzimMode_G, &
+                                  rSubG, rDiagG, rSupG, sRadialDr0_G, &
+                                  h, kz2p, kz2_loc_G(iz), pi / sLengthOfElmZ2_G, &
+                                  cutoff, qSmoothFilter, qFilter, rate, &
+                                  iRadialCNSubsteps_G, iRadialDiffMethod_G)
+    end if
+  end do
+
+  call Transform_RadialZ2(.false., Afftw)
+  if (loc_nz2 > 0_ip) Afftw = Afftw / ffact
+
+  if (qAbsRS) then
+    call AbsorbRadialRealSpace(Afftw, h, kRef)
+  else if ((fieldMesh /= iPeriodic) .and. (sBeta_G > 0.0_wp) .and. (loc_nz2 > 0_ip)) then
+    allocate(mask_z2(loc_nz2))
+    mask_z2 = getZ2Mask(sLengthOfElmZ2_G, NZ2_G, loc_nz2, NBZ2_G, tTransInfo_G%loc_z2_start)
+    z2Rate = h * sBeta_G * kBarR / sqrt(2.0_wp * kRef)
+    do iz = 1_ip, loc_nz2
+      if (mask_z2(iz) > 0.0_wp) then
+        Afftw(:, :, iz) = exp(-z2Rate * mask_z2(iz)) * Afftw(:, :, iz)
+      end if
+    end do
+    deallocate(mask_z2)
+  end if
+
+end subroutine RadialDiffractionGlobal
+
+
+!> Real-space boundary absorber for the cylindrical / radial grid, matching
+!> AbsorbRealSpace's rate (with kbar = pi / dr0) and composite r/z2 mask.
+
+subroutine AbsorbRadialRealSpace(sAl, h, kRef)
+
+  complex(C_DOUBLE_COMPLEX), pointer, intent(inout) :: sAl(:,:,:)
+  real(kind=wp), intent(in) :: h, kRef
+
+  real(kind=wp), allocatable :: mask_z2(:)
+  real(kind=wp) :: dampR(NR_G), rate, kBarR, mTot
+  integer(kind=ip) :: loc_nz2, ir, im, iz2
+
+  loc_nz2 = tTransInfo_G%loc_nz2
+  if (loc_nz2 <= 0_ip .or. sBeta_G <= 0.0_wp) return
+
+  kBarR = pi / sRadialDr0_G
+  rate = h * sBeta_G * kBarR / sqrt(2.0_wp * kRef)
+  dampR = exp(-rate * r_mask_G)
+
+  allocate(mask_z2(loc_nz2))
+  mask_z2 = getZ2Mask(sLengthOfElmZ2_G, NZ2_G, loc_nz2, NBZ2_G, tTransInfo_G%loc_z2_start)
+  if (fieldMesh == iPeriodic) mask_z2 = 0.0_wp
+
+  do iz2 = 1_ip, loc_nz2
+    if (mask_z2(iz2) == 0.0_wp) then
+      do im = 1_ip, nModes_G
+        sAl(:, im, iz2) = dampR * sAl(:, im, iz2)
+      end do
+    else
+      do im = 1_ip, nModes_G
+        do ir = 1_ip, NR_G
+          mTot = r_mask_G(ir) + mask_z2(iz2) * (1.0_wp - r_mask_G(ir))
+          sAl(ir, im, iz2) = exp(-rate * mTot) * sAl(ir, im, iz2)
+        end do
+      end do
+    end if
+  end do
+
+  deallocate(mask_z2)
+
+end subroutine AbsorbRadialRealSpace
 
 
 ! PUT IN ANOTHER FILE

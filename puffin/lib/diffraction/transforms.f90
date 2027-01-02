@@ -18,18 +18,22 @@ use puffin_mpiInfo, only: tProcInfo_G, ip
 use puffin_fftwInfo, only: tTransInfo_G, fftw_alloc_complex, FFTW_BACKWARD, fftw_destroy_plan, &
   FFTW_ESTIMATE, FFTW_FORWARD, fftw_free, FFTW_MEASURE, fftw_mpi_execute_dft, fftw_mpi_init, &
   fftw_mpi_local_size_3d, fftw_mpi_plan_dft_3d
+use puffin_fftw3, only: fftw_plan_many_dft, fftw_execute_dft
 !use FFTW_Constants
 use Globals, only: NX_G, NY_G, NZ2_G, sLengthOfElmX_G, sLengthOfElmY_G, sLengthOfElmZ2_G, kx_G, &
-  ky_G, kz2_loc_G, fieldMesh, iPeriodic, ioutInfo_G, qDiffraction_G, WP, pi, iX_CG, iY_CG, iZ2_CG
+  ky_G, kz2_loc_G, fieldMesh, iPeriodic, ioutInfo_G, qDiffraction_G, WP, pi, iX_CG, iY_CG, iZ2_CG, &
+  qRadial_G, NR_G, nModes_G
 use IO, only: tErrorLog_G, log_error
 use ParallelSetUp, only: getGathArrs
+use mpi, only: MPI_ALLGATHER, MPI_ALLTOALLV, MPI_DOUBLE_PRECISION, MPI_INTEGER
 
-use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX, c_f_pointer, C_INTPTR_T, C_PTR
+use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX, c_f_pointer, C_INT, C_INTPTR_T, C_PTR, &
+  C_SIZE_T
 implicit none (type, external)
 private
 
 public :: Afftw, cleartransformplans, getkvalues, gettransformplans4fel, IP, pi, tProcInfo_G, &
-           tr_time_e, tr_time_s, transform, tTransInfo_G, WP
+           tr_time_e, tr_time_s, transform, transform_radialz2, tTransInfo_G, WP
 
 
 !INCLUDE 'fftw3-mpi.f03'
@@ -37,6 +41,19 @@ public :: Afftw, cleartransformplans, getkvalues, gettransformplans4fel, IP, pi,
 real(kind=wp) :: tr_time_s, tr_time_e
 type(C_PTR) :: cdata
 complex(C_DOUBLE_COMPLEX), pointer :: Afftw(:,:,:)
+
+! Global 1D z2 FFT state for cylindrical / radial grids (qRadial_G).
+! On 1 rank, rplanF/rplanB run in-place on Afftw(NR_G, nModes_G, N) directly.
+! On >1 ranks, MPI_ALLTOALLV transposes (ntrh, loc_nz2) <-> (N, locTr) so each
+! rank runs serial unit-stride 1D FFTs of length N (working for any N, even
+! prime, and keeping loc_nz2 / loc_z2_start identical to Cartesian).
+logical, save :: qRadialFFTInit = .false.
+integer(kind=ip), save :: rNz2 = 0_ip, rNtrh = 0_ip, rLocTr = 0_ip
+type(C_PTR), save :: rPencilPtr, rplanF, rplanB
+complex(C_DOUBLE_COMPLEX), pointer, save :: Apencil(:,:) => null()
+integer, allocatable, save :: rZ2Starts(:), rZ2Counts(:), rTrStarts(:), rTrCounts(:)
+integer, allocatable, save :: rSndCnt(:), rSndDsp(:), rRcvCnt(:), rRcvDsp(:)
+complex(C_DOUBLE_COMPLEX), allocatable, save :: rSndBuf(:), rRcvBuf(:)
 
 
 !INCLUDE 'mpif.h'
@@ -148,8 +165,13 @@ subroutine getTransformPlans_MultiD(sizes,nDims,qMeasure,qOK)
 
   call fftw_mpi_init()
 
-  L = int(sizes(iX_CG), C_INTPTR_T)
-  M = int(sizes(iY_CG), C_INTPTR_T)
+  if (qRadial_G) then
+    L = int(NR_G, C_INTPTR_T)
+    M = int(nModes_G, C_INTPTR_T)
+  else
+    L = int(sizes(iX_CG), C_INTPTR_T)
+    M = int(sizes(iY_CG), C_INTPTR_T)
+  end if
   if (fieldMesh == iPeriodic) then
     N = int(sizes(iZ2_CG)-1_ip, C_INTPTR_T)
   else
@@ -193,7 +215,9 @@ subroutine getTransformPlans_MultiD(sizes,nDims,qMeasure,qOK)
   end if
 
   if (qDiffraction_G) then
-    if (qMeasure) then
+    if (qRadial_G) then
+      call initRadialZ2FFT(int(N, kind=ip), int(L * M, kind=ip), qMeasure)
+    else if (qMeasure) then
 
       tTransInfo_G%fplan = fftw_mpi_plan_dft_3d(N, M, L, &
                             Afftw, Afftw, tProcInfo_G%comm, &
@@ -316,8 +340,12 @@ subroutine clearTransformPlans_ThreeD(qOK)
 
 !       multi-D fftw plan deallocation
 
-  call fftw_destroy_plan(tTransInfo_G%fplan)
-  call fftw_destroy_plan(tTransInfo_G%bplan)
+  if (qRadial_G) then
+    call clearRadialZ2FFT()
+  else if (qDiffraction_G) then
+    call fftw_destroy_plan(tTransInfo_G%fplan)
+    call fftw_destroy_plan(tTransInfo_G%bplan)
+  end if
 
   call fftw_free(cdata)
 
@@ -531,6 +559,9 @@ subroutine GetKValues(recvs,displs,qOK)
   if ( tTransInfo_G%qOneD) then
     loc_z2_start = tTransInfo_G%loc_z2_start_aft_trans
     loc_nz2 = tTransInfo_G%loc_nz2_aft_trans
+  else if (qRadial_G) then
+    loc_z2_start = tTransInfo_G%loc_z2_start
+    loc_nz2 = tTransInfo_G%loc_nz2
   else
 !       If not use normal order tranforms and get kx and ky
     loc_z2_start = tTransInfo_G%loc_z2_start
@@ -582,7 +613,11 @@ subroutine GetKValues(recvs,displs,qOK)
 
 !        Get gathering arrays for global all_to_all operations
 
-  trans = NX_G*NY_G
+  if (qRadial_G) then
+    trans = NR_G * nModes_G
+  else
+    trans = NX_G * NY_G
+  end if
   call getGathArrs(trans*tTransInfo_G%loc_nz2,recvs,displs)
 
 !              Set error flag and exit
@@ -596,5 +631,229 @@ subroutine GetKValues(recvs,displs,qOK)
 2000 continue
 
 end subroutine GetKValues
+
+
+!> Set up the global 1D z2 FFT plans (and MPI transpose buffers when running
+!> on >1 rank) for cylindrical / radial grids.
+
+subroutine initRadialZ2FFT(nz2Glob, ntrh, qMeasure)
+
+  integer(kind=ip), intent(in) :: nz2Glob, ntrh
+  logical, intent(in) :: qMeasure
+
+  integer :: nproc, me, p, ierr, mine(2), flag
+  integer(C_INT) :: nArr(1), howmanyC, strideC, distC
+  integer :: base, rem, totSnd, totRcv
+
+  rNz2 = nz2Glob
+  rNtrh = ntrh
+  nproc = tProcInfo_G%size
+  me = tProcInfo_G%rank
+  flag = merge(FFTW_MEASURE, FFTW_ESTIMATE, qMeasure)
+  nArr(1) = int(rNz2, C_INT)
+
+  if (nproc == 1) then
+    rLocTr = ntrh
+    howmanyC = int(ntrh, C_INT)
+    strideC = howmanyC
+    distC = 1_C_INT
+    rplanF = fftw_plan_many_dft(1_C_INT, nArr, howmanyC, &
+                                Afftw, nArr, strideC, distC, &
+                                Afftw, nArr, strideC, distC, &
+                                FFTW_FORWARD, flag)
+    rplanB = fftw_plan_many_dft(1_C_INT, nArr, howmanyC, &
+                                Afftw, nArr, strideC, distC, &
+                                Afftw, nArr, strideC, distC, &
+                                FFTW_BACKWARD, flag)
+    qRadialFFTInit = .true.
+    return
+  end if
+
+  allocate(rZ2Starts(0:nproc-1), rZ2Counts(0:nproc-1))
+  allocate(rTrStarts(0:nproc-1), rTrCounts(0:nproc-1))
+  allocate(rSndCnt(0:nproc-1), rSndDsp(0:nproc-1))
+  allocate(rRcvCnt(0:nproc-1), rRcvDsp(0:nproc-1))
+
+  mine = [int(tTransInfo_G%loc_z2_start), int(tTransInfo_G%loc_nz2)]
+  call MPI_ALLGATHER(mine(1), 1, MPI_INTEGER, rZ2Starts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
+  call MPI_ALLGATHER(mine(2), 1, MPI_INTEGER, rZ2Counts, 1, MPI_INTEGER, tProcInfo_G%comm, ierr)
+
+  base = int(ntrh) / nproc
+  rem = mod(int(ntrh), nproc)
+  do p = 0, nproc - 1
+    rTrCounts(p) = base + merge(1, 0, p < rem)
+    if (p == 0) then
+      rTrStarts(p) = 0
+    else
+      rTrStarts(p) = rTrStarts(p - 1) + rTrCounts(p - 1)
+    end if
+  end do
+
+  rLocTr = int(rTrCounts(me), kind=ip)
+
+  totSnd = 0
+  totRcv = 0
+  do p = 0, nproc - 1
+    ! Complex counts (multiply by 2 when passing to MPI_DOUBLE_PRECISION)
+    rSndCnt(p) = 2 * rTrCounts(p) * rZ2Counts(me)
+    rSndDsp(p) = totSnd
+    totSnd = totSnd + rSndCnt(p)
+
+    rRcvCnt(p) = 2 * rTrCounts(me) * rZ2Counts(p)
+    rRcvDsp(p) = totRcv
+    totRcv = totRcv + rRcvCnt(p)
+  end do
+
+  allocate(rSndBuf(max(1, totSnd / 2)), rRcvBuf(max(1, totRcv / 2)))
+
+  if (rLocTr > 0_ip) then
+    rPencilPtr = fftw_alloc_complex(int(rNz2 * rLocTr, C_SIZE_T))
+    call c_f_pointer(rPencilPtr, Apencil, [rNz2, rLocTr])
+    howmanyC = int(rLocTr, C_INT)
+    strideC = 1_C_INT
+    distC = int(rNz2, C_INT)
+    rplanF = fftw_plan_many_dft(1_C_INT, nArr, howmanyC, &
+                                Apencil, nArr, strideC, distC, &
+                                Apencil, nArr, strideC, distC, &
+                                FFTW_FORWARD, flag)
+    rplanB = fftw_plan_many_dft(1_C_INT, nArr, howmanyC, &
+                                Apencil, nArr, strideC, distC, &
+                                Apencil, nArr, strideC, distC, &
+                                FFTW_BACKWARD, flag)
+  end if
+
+  qRadialFFTInit = .true.
+
+end subroutine initRadialZ2FFT
+
+
+!> Destroy the radial 1D z2 FFT plans and release transpose buffers.
+
+subroutine clearRadialZ2FFT()
+
+  if (.not. qRadialFFTInit) return
+
+  if (rLocTr > 0_ip) then
+    call fftw_destroy_plan(rplanF)
+    call fftw_destroy_plan(rplanB)
+  end if
+
+  if (associated(Apencil)) then
+    call fftw_free(rPencilPtr)
+    nullify(Apencil)
+  end if
+
+  if (allocated(rZ2Starts)) deallocate(rZ2Starts, rZ2Counts, rTrStarts, rTrCounts)
+  if (allocated(rSndCnt)) deallocate(rSndCnt, rSndDsp, rRcvCnt, rRcvDsp)
+  if (allocated(rSndBuf)) deallocate(rSndBuf, rRcvBuf)
+
+  rLocTr = 0_ip
+  qRadialFFTInit = .false.
+
+end subroutine clearRadialZ2FFT
+
+
+!> Execute the global 1D z2 FFT on Afftw(NR_G, nModes_G, loc_nz2) in place.
+
+subroutine Transform_RadialZ2(qForward, local_in)
+
+  logical, intent(in) :: qForward
+  complex(C_DOUBLE_COMPLEX), pointer, intent(inout) :: local_in(:,:,:)
+
+  integer :: nproc, me, p, ierr
+  integer(kind=ip) :: iz, itr, ir, im, idx, t0, nt, z0, nz, locNz2
+
+  nproc = tProcInfo_G%size
+  me = tProcInfo_G%rank
+
+  if (nproc == 1) then
+    if (qForward) then
+      call fftw_execute_dft(rplanF, local_in, local_in)
+    else
+      call fftw_execute_dft(rplanB, local_in, local_in)
+    end if
+    return
+  end if
+
+  locNz2 = tTransInfo_G%loc_nz2
+
+  ! 1. Pack (ir, im, iz) by destination transverse partition p
+  idx = 0_ip
+  do p = 0, nproc - 1
+    t0 = int(rTrStarts(p), kind=ip)
+    nt = int(rTrCounts(p), kind=ip)
+    if (nt == 0_ip .or. locNz2 == 0_ip) cycle
+    do iz = 1_ip, locNz2
+      do itr = 1_ip, nt
+        im = (t0 + itr - 1_ip) / NR_G + 1_ip
+        ir = mod(t0 + itr - 1_ip, NR_G) + 1_ip
+        idx = idx + 1_ip
+        rSndBuf(idx) = local_in(ir, im, iz)
+      end do
+    end do
+  end do
+
+  ! 2. All-to-all transpose into z2-contiguous pencils Apencil(1:rNz2, 1:rLocTr)
+  call MPI_ALLTOALLV(rSndBuf, rSndCnt, rSndDsp, MPI_DOUBLE_PRECISION, &
+                     rRcvBuf, rRcvCnt, rRcvDsp, MPI_DOUBLE_PRECISION, &
+                     tProcInfo_G%comm, ierr)
+
+  if (rLocTr > 0_ip) then
+    idx = 0_ip
+    do p = 0, nproc - 1
+      z0 = int(rZ2Starts(p), kind=ip)
+      nz = int(rZ2Counts(p), kind=ip)
+      if (nz == 0_ip) cycle
+      do iz = 1_ip, nz
+        do itr = 1_ip, rLocTr
+          idx = idx + 1_ip
+          Apencil(z0 + iz, itr) = rRcvBuf(idx)
+        end do
+      end do
+    end do
+
+    ! 3. Local unit-stride 1D z2 FFTs on every transverse column owned by this rank
+    if (qForward) then
+      call fftw_execute_dft(rplanF, Apencil, Apencil)
+    else
+      call fftw_execute_dft(rplanB, Apencil, Apencil)
+    end if
+
+    ! 4. Pack pencils back by original z2 owner p
+    idx = 0_ip
+    do p = 0, nproc - 1
+      z0 = int(rZ2Starts(p), kind=ip)
+      nz = int(rZ2Counts(p), kind=ip)
+      if (nz == 0_ip) cycle
+      do iz = 1_ip, nz
+        do itr = 1_ip, rLocTr
+          idx = idx + 1_ip
+          rRcvBuf(idx) = Apencil(z0 + iz, itr)
+        end do
+      end do
+    end do
+  end if
+
+  ! 5. Transpose back to z2-slab layout local_in(NR_G, nModes_G, loc_nz2)
+  call MPI_ALLTOALLV(rRcvBuf, rRcvCnt, rRcvDsp, MPI_DOUBLE_PRECISION, &
+                     rSndBuf, rSndCnt, rSndDsp, MPI_DOUBLE_PRECISION, &
+                     tProcInfo_G%comm, ierr)
+
+  idx = 0_ip
+  do p = 0, nproc - 1
+    t0 = int(rTrStarts(p), kind=ip)
+    nt = int(rTrCounts(p), kind=ip)
+    if (nt == 0_ip .or. locNz2 == 0_ip) cycle
+    do iz = 1_ip, locNz2
+      do itr = 1_ip, nt
+        im = (t0 + itr - 1_ip) / NR_G + 1_ip
+        ir = mod(t0 + itr - 1_ip, NR_G) + 1_ip
+        idx = idx + 1_ip
+        local_in(ir, im, iz) = rSndBuf(idx)
+      end do
+    end do
+  end do
+
+end subroutine Transform_RadialZ2
 
 end module Transforms

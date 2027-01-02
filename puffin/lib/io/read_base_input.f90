@@ -27,6 +27,8 @@ use Globals, only: nspinDX, nspinDY, iRedNodesX_G, iRedNodesY_G, fieldMesh, sper
   qUndEnds_G, qhdf5_G, sRedistLen_G, iRedistStp_G, tArrayA, tArrayZ, iWriteNthSteps, cmd_call_G, &
   zBFile_G, zSFile_G, ioutInfo_G, qDiffraction_G, qFilter, qResume, qWrite, qscaled_G, &
   qAbsorbRealSpace, qAbsorbFused, qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp, iDiffHalo, &
+  qRadial_G, NR_G, iMaxAzimMode_G, nModes_G, nspinDR, iRadialCoreNodes_G, iRadialBoundNodes_G, &
+  iRadialDiffMethod_G, iRadialCNSubsteps_G, sFModelLengthR_G, sRadialStretch_G, &
   qInitWrLat_G, qDumpEnd_G, qAveraged_G, sLambdarPerCell_G, iAvgHarmonics_G, nAvgHarmMax_CG
 use MASPin, only: nMPs4MASP_G
 use cwrites, only: qWrArray_G, getwrarray
@@ -270,10 +272,13 @@ subroutine read_in(zfilename, &
   logical :: qOneD, qFieldEvolve, qElectronsEvolve, &
              qElectronFieldCoupling, qFocussing, &
              qDiffraction, qDump, qUndEnds, qhdf5, qsdds, &
-             qscaled, qInitWrLat, qDumpEnd, qAveraged
+             qscaled, qInitWrLat, qDumpEnd, qAveraged, qRadial
 
   integer(kind=ip) :: iNumNodesX, iNumNodesY, nodesPerLambdar
+  integer(kind=ip) :: iNumNodesR, iMaxAzimMode, iRadialCoreNodes, iRadialBoundNodes
+  integer(kind=ip) :: iRadialDiffMethod, iRadialCNSubsteps
   real(kind=wp) :: sFModelLengthX, sFModelLengthY, sFModelLengthZ2
+  real(kind=wp) :: sFModelLengthR, sRadialStretch
   real(kind=wp) :: lambdarPerCell
   integer(kind=ip) :: avgHarmonics(nAvgHarmMax_CG)
 
@@ -319,7 +324,9 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
                  iRedistStp, qscaled, nspinDX, nspinDY, qInitWrLat, qDumpEnd, &
                  wr_file, qMeasure, DFact, iDumpNthSteps, speout, meshType, &
                  sPerWaves, ioutInfo, iRandSeed, qAveraged, lambdarPerCell, &
-                 avgHarmonics
+                 avgHarmonics, qRadial, iNumNodesR, iMaxAzimMode, sFModelLengthR, &
+                 sRadialStretch, iRadialCoreNodes, iRadialBoundNodes, &
+                 iRadialDiffMethod, iRadialCNSubsteps, nspinDR
 
 
 ! Begin subroutine:
@@ -347,6 +354,16 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
   sFiltDamp = 5.0_wp
   iDiffHalo = 0_ip   ! automatic
   qAveraged = .false.
+  qRadial = .false.
+  iNumNodesR = 64_ip
+  iMaxAzimMode = 0_ip
+  sFModelLengthR = -1.0_wp
+  sRadialStretch = 1.0_wp
+  iRadialCoreNodes = -1_ip
+  iRadialBoundNodes = 16_ip
+  iRadialDiffMethod = 1_ip
+  iRadialCNSubsteps = 0_ip
+  nspinDR = -1_ip
   lambdarPerCell = 1.0_wp
   avgHarmonics = 0_ip
   q_noise = .true.
@@ -441,6 +458,16 @@ namelist /mdata/ qOneD, qFieldEvolve, qElectronsEvolve, &
 
   qUndEnds_G = qUndEnds
   qAveraged_G = qAveraged
+  qRadial_G = qRadial
+  NR_G = iNumNodesR
+  iMaxAzimMode_G = iMaxAzimMode
+  nModes_G = 2_ip * max(0_ip, iMaxAzimMode) + 1_ip
+  sFModelLengthR_G = sFModelLengthR
+  sRadialStretch_G = sRadialStretch
+  iRadialCoreNodes_G = iRadialCoreNodes
+  iRadialBoundNodes_G = iRadialBoundNodes
+  iRadialDiffMethod_G = iRadialDiffMethod
+  iRadialCNSubsteps_G = iRadialCNSubsteps
   sLambdarPerCell_G = lambdarPerCell
   iAvgHarmonics_G = avgHarmonics
   qhdf5_G = qhdf5

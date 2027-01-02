@@ -168,7 +168,7 @@ endif()
 add_pfunit_ctest (puffin_basic_tests
   TEST_SOURCES testTests.pf testFFunctions.pf testLatticeElements.pf testAveraging.pf
                testPower.pf testLocalDiff.pf testTransBoundary.pf testHandedness.pf
-               testPeriodicBuffer.pf
+               testPeriodicBuffer.pf testRadialGrid.pf
   LINK_LIBRARIES puffin_mpi
 )
 
@@ -406,6 +406,49 @@ if (ENABLE_PARALLEL)
     )
   endforeach()
 
+  # Cylindrical / radial transverse grid e2e tests (UKFELs/Puffin#202).
+  # radial_m0_local runs after radial_m0_global (via CTest fixture) and checks
+  # that the z2-local cylindrical FFT reproduces the global path to 1e-10.
+  # radial_m2_avg exercises M = 2 (5 modes), radial stretching, averaged mode,
+  # and 3rd/5th harmonic bands.
+  # Entries: case|ref_case|final_idx|final_step|nr|mmax
+  set(PUFFIN_RADIAL_CASES
+    "radial_m0_global||3|90|36|0"
+    "radial_m0_local|radial_m0_global|3|90|36|0"
+    "radial_m2_avg||1|32|32|2"
+  )
+
+  set(RAD_TEST_ATTR "@mpitest(npes=[2])")
+  set(RAD_ARG "this")
+  set(RAD_ARG_DECL "class(MpiTestMethod), intent(inout) :: this")
+
+  foreach(entry IN LISTS PUFFIN_RADIAL_CASES)
+    string(REPLACE "|" ";" entry "${entry}")
+    list(GET entry 0 RAD_CASE)
+    list(GET entry 1 RAD_REF_CASE)
+    list(GET entry 2 RAD_FINAL_IDX)
+    list(GET entry 3 RAD_FINAL_STEP)
+    list(GET entry 4 RAD_EXP_NR)
+    list(GET entry 5 RAD_EXP_MMAX)
+    set(RAD_MODULE "testRadial_${RAD_CASE}")
+
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${RAD_CASE}.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${RAD_CASE}.in" COPYONLY)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegrationRadial.pf.in"
+                   "${CMAKE_CURRENT_BINARY_DIR}/${RAD_MODULE}.pf" @ONLY)
+
+    add_pfunit_ctest (puffin_e2e_tests_${RAD_CASE}
+      TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${RAD_MODULE}.pf"
+      LINK_LIBRARIES puffin_mpi
+      MAX_PES 2
+    )
+  endforeach()
+
+  set_tests_properties(puffin_e2e_tests_radial_m0_global
+    PROPERTIES FIXTURES_SETUP radial_m0_global_out)
+  set_tests_properties(puffin_e2e_tests_radial_m0_local
+    PROPERTIES FIXTURES_REQUIRED radial_m0_global_out)
+
 else()
 
   # The f1main deck, and the two decks whose z2 buffer reaches the end of the
@@ -449,6 +492,31 @@ else()
 
   add_pfunit_ctest (puffin_e2e_tests_serial_3d_long_redist
     TEST_SOURCES testSerial3DLongRedist.pf
+    LINK_LIBRARIES puffin_mpi
+  )
+
+  # Cylindrical / radial grid in the serial build (UKFELs/Puffin#202).
+  foreach(f diff_cse_beam.in diff_cse_seed.in radial_m0_global.in)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${f}"
+                   "${CMAKE_CURRENT_BINARY_DIR}/inputs/3D/${f}" COPYONLY)
+  endforeach()
+
+  set(RAD_CASE "radial_m0_global")
+  set(RAD_REF_CASE "")
+  set(RAD_FINAL_IDX "3")
+  set(RAD_FINAL_STEP "90")
+  set(RAD_EXP_NR "36")
+  set(RAD_EXP_MMAX "0")
+  set(RAD_MODULE "testSerialRadial_m0")
+  set(RAD_TEST_ATTR "@test")
+  set(RAD_ARG "")
+  set(RAD_ARG_DECL "")
+
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/testMPIIntegrationRadial.pf.in"
+                 "${CMAKE_CURRENT_BINARY_DIR}/${RAD_MODULE}.pf" @ONLY)
+
+  add_pfunit_ctest (puffin_e2e_tests_serial_radial
+    TEST_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/${RAD_MODULE}.pf"
     LINK_LIBRARIES puffin_mpi
   )
 

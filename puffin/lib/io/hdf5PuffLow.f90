@@ -801,6 +801,15 @@ contains
     CALL addH5StringAttribute(group_id,"vsSeedFile",zSFile_G,aspace_id)
 
     call writeRunAtts(group_id, simtime, z_loc, iL, aspace_id, ctx)
+    if (ctx%mesh%is_radial) then
+      call addH5StringAttribute(group_id, "meshGeometry", "cylindrical", aspace_id)
+      call addH5IntegerAttribute(group_id, "nRadialNodes", ctx%mesh%nr, aspace_id)
+      call addH5IntegerAttribute(group_id, "maxAzimMode", ctx%mesh%max_azim_mode, aspace_id)
+      call addH5IntegerAttribute(group_id, "radialDiffMethod", ctx%mesh%radial_diff_method, &
+                                 aspace_id)
+      call addH5FloatAttribute(group_id, "rMax", ctx%mesh%r_max, aspace_id)
+      call addH5FloatAttribute(group_id, "radialStretch", ctx%mesh%radial_stretch, aspace_id)
+    end if
 !    aname="vsSeedFile"
 !    attr_data_string=zSFile_G
 !    attr_string_len=len(attr_data_string)

@@ -1,0 +1,122 @@
+!> End-to-end tests for the cylindrical / radial transverse grid (UKFELs/Puffin#202).
+!!
+!! Parameterized template configured by test/CMakeLists.txt (one binary per case
+!! so puffin_main starts from clean module state). Works for both parallel MPI
+!! builds and serial (-DENABLE_PARALLEL=OFF) builds.
+!!
+!! Checks:
+!!   - simulation completes cleanly (qOK) and writes expected HDF5 dumps
+!!   - radial HDF5 metadata datasets (/r_grid, /r_faces, /r_area, /m_modes) and
+!!     aperp dimensions match (NR, 2*M + 1)
+!!   - total disk area sum(r_area) == pi * r_faces(NR + 1)^2
+!!   - integrated power is positive and finite
+!!   - optional exact comparison against a reference case's integrated power
+!!     (used to prove radial_m0_local reproduces radial_m0_global to 1e-10).
+
+module @RAD_MODULE@
+
+  use pFUnit
+  use puffin_kinds, only: WP, IP
+  use puffin_constants, only: pi
+  use puffin_mod, only: puffin_main
+  use H5in, only: h5DatasetExists, getH5DatasetLength1D, readH5Dataset1DOntoRootProcess, &
+                  readH5DatasetIntAttrOntoRoot, getWriteStep
+  use puffin_mpiInfo, only: tProcInfo_G
+  implicit none
+
+  real(kind=wp), parameter :: tol = 1.0e-10_wp
+
+contains
+
+  @RAD_TEST_ATTR@
+  subroutine testRadialE2E(@RAD_ARG@)
+
+    @RAD_ARG_DECL@
+
+    character(len=*), parameter :: caseName = '@RAD_CASE@'
+    character(len=*), parameter :: refCase  = '@RAD_REF_CASE@'
+    integer(kind=ip), parameter :: finalIdx = @RAD_FINAL_IDX@_ip
+    integer(kind=ip), parameter :: finalStp = @RAD_FINAL_STEP@_ip
+    integer(kind=ip), parameter :: expNR    = @RAD_EXP_NR@_ip
+    integer(kind=ip), parameter :: expMMax  = @RAD_EXP_MMAX@_ip
+
+    character(len=1024_ip) :: deck, outBase, stepStr, fieldFile, elecFile, intFile, refIntFile
+    logical :: qOK, fileExists
+    integer(kind=ip) :: nModes, nPow, nRefPow
+    real(kind=wp), allocatable :: rGrid(:), rFaces(:), rArea(:), power(:), refPower(:)
+
+    nModes = 2_ip * expMMax + 1_ip
+    deck = 'inputs/3D/' // caseName // '.in'
+    outBase = 'inputs/3D/' // caseName
+
+    call puffin_main(deck, qOK)
+    @assertTrue(qOK)
+
+    write(stepStr, '(i0)') finalIdx
+    fieldFile = trim(outBase) // '_aperp_' // trim(stepStr) // '.h5'
+    elecFile  = trim(outBase) // '_electrons_' // trim(stepStr) // '.h5'
+    intFile   = trim(outBase) // '_integrated_' // trim(stepStr) // '.h5'
+
+    inquire(file=fieldFile, exist=fileExists)
+    @assertTrue(fileExists)
+    inquire(file=elecFile, exist=fileExists)
+    @assertTrue(fileExists)
+    inquire(file=intFile, exist=fileExists)
+    @assertTrue(fileExists)
+
+    if (tProcInfo_G%qroot) then
+      @assertEqual(finalStp, getWriteStep(trim(fieldFile)))
+      @assertEqual(finalStp, getWriteStep(trim(intFile)))
+
+      ! Radial metadata datasets & attributes on aperp
+      @assertTrue(h5DatasetExists(trim(fieldFile), 'r_grid'))
+      @assertTrue(h5DatasetExists(trim(fieldFile), 'r_faces'))
+      @assertTrue(h5DatasetExists(trim(fieldFile), 'r_area'))
+      @assertTrue(h5DatasetExists(trim(fieldFile), 'm_modes'))
+      @assertEqual(expNR, readH5DatasetIntAttrOntoRoot(trim(fieldFile), 'aperp', 'nRadialNodes'))
+      @assertEqual(expMMax, readH5DatasetIntAttrOntoRoot(trim(fieldFile), 'aperp', 'maxAzimMode'))
+      @assertEqual(expNR, getH5DatasetLength1D(trim(fieldFile), 'r_grid'))
+      @assertEqual(expNR + 1_ip, getH5DatasetLength1D(trim(fieldFile), 'r_faces'))
+      @assertEqual(expNR, getH5DatasetLength1D(trim(fieldFile), 'r_area'))
+      @assertEqual(nModes, getH5DatasetLength1D(trim(fieldFile), 'm_modes'))
+    end if
+
+    allocate(rGrid(expNR), rFaces(expNR + 1_ip), rArea(expNR))
+    call readH5Dataset1DOntoRootProcess(trim(fieldFile), 'r_grid', rGrid, expNR)
+    call readH5Dataset1DOntoRootProcess(trim(fieldFile), 'r_faces', rFaces, expNR + 1_ip)
+    call readH5Dataset1DOntoRootProcess(trim(fieldFile), 'r_area', rArea, expNR)
+
+    if (tProcInfo_G%qroot) then
+      @assertEqual(0.0_wp, rFaces(1), 1.0e-14_wp)
+      @assertEqual(pi * rFaces(expNR + 1_ip)**2, sum(rArea), 1.0e-10_wp * pi * rFaces(expNR + 1_ip)**2)
+    end if
+
+    nPow = getH5DatasetLength1D(trim(intFile), 'power')
+    allocate(power(nPow))
+    call readH5Dataset1DOntoRootProcess(trim(intFile), 'power', power, nPow)
+
+    if (tProcInfo_G%qroot) then
+      @assertTrue(maxval(power) > 0.0_wp)
+      @assertTrue(all(power >= 0.0_wp))
+    end if
+
+    ! Optional exact match against reference case (e.g. local vs global)
+    if (len_trim(refCase) > 0) then
+      refIntFile = 'inputs/3D/' // trim(refCase) // '_integrated_' // trim(stepStr) // '.h5'
+      nRefPow = getH5DatasetLength1D(trim(refIntFile), 'power')
+      if (tProcInfo_G%qroot) then
+        @assertEqual(nPow, nRefPow)
+      end if
+      allocate(refPower(nRefPow))
+      call readH5Dataset1DOntoRootProcess(trim(refIntFile), 'power', refPower, nRefPow)
+      if (tProcInfo_G%qroot) then
+        @assertEqual(refPower, power, tol * maxval(abs(refPower)))
+      end if
+      deallocate(refPower)
+    end if
+
+    deallocate(rGrid, rFaces, rArea, power)
+
+  end subroutine testRadialE2E
+
+end module @RAD_MODULE@

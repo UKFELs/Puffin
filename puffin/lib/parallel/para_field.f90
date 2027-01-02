@@ -15,7 +15,8 @@ use puffin_kinds, only: WP, IPL, IP
 use globals, only: NX_G, NY_G, NZ2_G, ntrnds_G, ntrndsi_G, nspinDX, nspinDY, sLengthOfElmX_G, &
   sLengthOfElmY_G, sLengthOfElmZ2_G, fieldMesh, iTemporal, iPeriodic, s_chi_bar_G, &
   procelectrons_G, iNumberElectrons_G, sElX_G, sElY_G, sElZ2_G, sElPX_G, sElPY_G, sElGam_G, &
-  ioutInfo_G, pi
+  ioutInfo_G, pi, qRadial_G, NR_G, nModes_G, nspinDR, r_c_G, iRadialCoreNodes_G, sRadialDr0_G
+use RadialGrid, only: locateRadialCell
 use ParallelSetUp, only: MPI_INT_HIGH, stopcode, gather1a, getgatharrs
 use puffin_mpiInfo, only: tProcInfo_G
 use puffin_fftwInfo, only: tTransInfo_G
@@ -1333,8 +1334,22 @@ contains
     type(tFieldValues), intent(inout) :: field
     integer(kind=ip), intent(in) :: ic   ! which field component
 
-    integer(kind=ip) :: iz, ssti, ssei, iy, sst, sse
+    integer(kind=ip) :: iz, ssti, ssei, iy, sst, sse, im
     integer(kind=ip) :: nxout, nyout ! should be made global and calculated
+
+    if (qRadial_G) then
+      do iz = field%fz2, field%bz2
+        do im = 1_ip, nModes_G
+          sst  = (iz - field%fz2) * ntrnds_G  + NR_G    * (im - 1_ip) + 1_ip
+          sse  = sst + nspinDR - 1_ip
+          ssti = (iz - field%fz2) * ntrndsi_G + nspinDR * (im - 1_ip) + 1_ip
+          ssei = ssti + nspinDR - 1_ip
+          field%ac_r(sst:sse, ic) = inner_ra(ssti:ssei)
+          field%ac_i(sst:sse, ic) = inner_ia(ssti:ssei)
+        end do
+      end do
+      return
+    end if
 
     nxout = (nx_g - nspindx)/2
     nyout = (ny_g - nspindy)/2
@@ -1377,8 +1392,22 @@ contains
     type(tFieldValues), intent(in) :: field
     integer(kind=ip), intent(in) :: ic   ! which field component
 
-    integer(kind=ip) :: iz, sst, sse, ssti, ssei
+    integer(kind=ip) :: iz, sst, sse, ssti, ssei, im
     integer(kind=ip) :: nxout, nyout, iy ! should be made global and calculated
+
+    if (qRadial_G) then
+      do iz = field%fz2, field%bz2
+        do im = 1_ip, nModes_G
+          sst  = (iz - field%fz2) * ntrnds_G  + NR_G    * (im - 1_ip) + 1_ip
+          sse  = sst + nspinDR - 1_ip
+          ssti = (iz - field%fz2) * ntrndsi_G + nspinDR * (im - 1_ip) + 1_ip
+          ssei = ssti + nspinDR - 1_ip
+          inner_ra(ssti:ssei) = field%ac_r(sst:sse, ic)
+          inner_ia(ssti:ssei) = field%ac_i(sst:sse, ic)
+        end do
+      end do
+      return
+    end if
 
     nxout = (nx_g - nspindx)/2
     nyout = (ny_g - nspindy)/2
@@ -1412,13 +1441,47 @@ contains
 
   type(tSimulationFlags), intent(inout) :: flags
 
-  real(kind=wp) :: sminx, smaxx, sminy, smaxy
-  integer(kind=ip) :: iminx, imaxx, iminy, imaxy, &
+  real(kind=wp) :: sminx, smaxx, sminy, smaxy, rmax
+  integer(kind=ip) :: iminx, imaxx, iminy, imaxy, irMax, &
                       inBuf
 
   integer :: error
 
   inBuf = 3_ip
+
+  if (qRadial_G) then
+
+    if (iNumberElectrons_G > 0_ipl) then
+      rmax = sqrt(maxval(sElX_G**2 + sElY_G**2))
+      if (rmax >= r_c_G(NR_G)) then
+        print*, "ERROR, radial grid not large enough for electron beam"
+        print*, "max electron radius = ", rmax, " >= r_c(NR) = ", r_c_G(NR_G)
+        call StopCode()
+      end if
+      if (rmax < r_c_G(1)) then
+        irMax = 1_ip
+      else
+        irMax = locateRadialCell(rmax, r_c_G, iRadialCoreNodes_G, sRadialDr0_G, NR_G) + 1_ip
+      end if
+      nspinDR = min(NR_G, irMax + inBuf)
+    else
+      nspinDR = min(NR_G, 2_ip)
+    end if
+
+    call mpi_allreduce(MPI_IN_PLACE, nspinDR, 1, mpi_integer, &
+                       mpi_max, tProcInfo_G%comm, error)
+
+    if (nspinDR > NR_G) then
+      print*, "ERROR, radial grid not large enough"
+      print*, "nspinDR = ", nspinDR, " > NR_G = ", NR_G
+      call StopCode()
+    end if
+
+    ntrndsi_G = nspinDR * nModes_G
+    flags%inner_xy_ok = .true.
+    return
+
+  end if
 
   if (iNumberElectrons_G > 0_ipl) then
 
@@ -3335,9 +3398,9 @@ contains
 
     else if (fieldMesh == iPeriodic) then
 
-      si = (nx_g * ny_g) * (field%bz2PB + 1_ip)
-      sst = ((field%tllen - (field%bz2PB+1_ip) ) * (nx_g * ny_g)) + 1_ip
-      sse = field%tllen * (nx_g * ny_g)
+      si = ntrnds_G * (field%bz2PB + 1_ip)
+      sst = ((field%tllen - (field%bz2PB+1_ip) ) * ntrnds_G) + 1_ip
+      sse = field%tllen * ntrnds_G
 
 !     One wraparound exchange per field component.
 

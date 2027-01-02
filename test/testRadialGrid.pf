@@ -1,0 +1,470 @@
+!> Unit tests for the cylindrical / radial transverse grid (UKFELs/Puffin#202):
+!!   - uniform and stretched cell-centered radial grids and cell lookup
+!!   - finite-volume radial Laplacian L_m exactness near r=0 and M-self-adjointness
+!!   - Crank-Nicolson unitarity (machine-precision power conservation)
+!!   - analytic Gaussian (m=0) and Laguerre-Gaussian LG_{0,1} (m=1) free-space diffraction
+!!   - radial absorbing boundary damping and smooth-filter non-amplification
+!!   - Gaussian and elliptical seed projection & Parseval power
+!!   - exact discrete energy conservation of getInteract_Cyl_kernel for M = 2
+!!   - chkRadial setup validation (including scaffolded DHT rejection)
+!!
+!! No MPI.
+
+module testRadialGrid
+
+  use pFUnit
+  use puffin_kinds, only: WP, IP, IPL
+  use puffin_constants, only: pi
+  use RadialGrid, only: iRadialDiffCN_CG, iRadialDiffDHT_CG, &
+                        buildRadialGrid, locateRadialCell, radialMask, &
+                        buildRadialLaplacian, cnSubsteps, cnStepRadial, &
+                        applyRadialSlice, projectGaussianSeedRadial, &
+                        radialSlicePower, modeIndexToM, mToModeIndex
+  use FiElec, only: getInteract_Cyl_kernel
+  use GlobalTypes, only: tSimulationFlags
+  use checks, only: chkRadial
+  use Globals, only: qRadial_G, NR_G, iMaxAzimMode_G, iRadialBoundNodes_G, &
+                     iRadialDiffMethod_G, iRadialCNSubsteps_G, sRadialStretch_G, &
+                     iRadialCoreNodes_G, qAveraged_G, iAvgHarmonics_G, iFieldSeedType_G, &
+                     iSimpleSeed_G, iReadH5Field_G
+
+  implicit none
+
+contains
+
+  pure real(kind=wp) function radialEnergy(u, rArea)
+    complex(kind=wp), intent(in) :: u(:)
+    real(kind=wp), intent(in) :: rArea(:)
+    radialEnergy = sum(rArea * (real(u, kind=wp)**2 + aimag(u)**2))
+  end function radialEnergy
+
+
+  @test
+  subroutine testUniformAndStretchedGrid()
+    integer(kind=ip), parameter :: nr = 40_ip
+    integer(kind=ip) :: nCore, j, idx
+    real(kind=wp) :: rMax, rTest
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+
+    ! Uniform grid
+    rMax = 20.0_wp
+    call buildRadialGrid(nr, 20_ip, 1.0_wp, rMax, rF, rC, dr, rA, nCore)
+    @assertEqual(nr, nCore)
+    @assertEqual(20.0_wp, rMax, 1.0e-12_wp)
+    @assertEqual(0.0_wp, rF(0), 1.0e-15_wp)
+    @assertEqual(20.0_wp, rF(nr), 1.0e-12_wp)
+    @assertEqual(pi * rMax**2, sum(rA), 1.0e-11_wp)
+    do j = 1_ip, nr
+      @assertEqual(0.5_wp * (rF(j-1) + rF(j)), rC(j), 1.0e-14_wp)
+      @assertEqual(2.0_wp * pi * rC(j) * dr(j), rA(j), 1.0e-12_wp)
+    end do
+
+    ! Stretched grid hitting fixed rMax
+    rMax = 30.0_wp
+    call buildRadialGrid(nr, 15_ip, 1.08_wp, rMax, rF, rC, dr, rA, nCore)
+    @assertEqual(15_ip, nCore)
+    @assertEqual(30.0_wp, rMax, 1.0e-12_wp)
+    @assertEqual(pi * rMax**2, sum(rA), 1.0e-10_wp)
+    do j = 2_ip, nCore
+      @assertEqual(dr(1), dr(j), 1.0e-14_wp)
+    end do
+    do j = nCore + 1_ip, nr
+      @assertTrue(dr(j) > dr(j - 1_ip))
+    end do
+
+    ! Verify locateRadialCell in core and stretched exterior
+    do j = 1_ip, nr - 1_ip
+      rTest = 0.7_wp * rC(j) + 0.3_wp * rC(j + 1_ip)
+      idx = locateRadialCell(rTest, rC, nCore, dr(1), nr)
+      @assertEqual(j, idx)
+    end do
+
+    ! Stretched grid with fixed core spacing dr0In
+    rMax = 10.0_wp
+    call buildRadialGrid(nr, 15_ip, 1.05_wp, rMax, rF, rC, dr, rA, nCore, dr0In=0.25_wp)
+    @assertEqual(0.25_wp, dr(1), 1.0e-14_wp)
+    @assertTrue(rMax > 0.25_wp * real(nr, kind=wp))
+    @assertEqual(pi * rMax**2, sum(rA), 1.0e-10_wp)
+  end subroutine testUniformAndStretchedGrid
+
+
+  @test
+  subroutine testLaplacianExactnessAndSelfAdjointness()
+    integer(kind=ip), parameter :: nr = 32_ip
+    integer(kind=ip) :: nCore, j, m
+    real(kind=wp) :: rMax, lhs, rhs, lu
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+    real(kind=wp) :: sub(nr), diag(nr), sup(nr), u(nr), v(nr), LuVec(nr), LvVec(nr)
+
+    ! Uniform grid: exactness on r^2 (m=0), r (m=1), r^2 (m=2) at j = 1 .. nr-1
+    rMax = 8.0_wp
+    call buildRadialGrid(nr, nr, 1.0_wp, rMax, rF, rC, dr, rA, nCore)
+
+    call buildRadialLaplacian(rF, rC, dr, nr, 0_ip, sub, diag, sup)
+    u = rC**2
+    do j = 1_ip, nr - 1_ip
+      lu = diag(j) * u(j) + sup(j) * u(j + 1_ip)
+      if (j > 1_ip) lu = lu + sub(j) * u(j - 1_ip)
+      @assertEqual(4.0_wp, lu, 1.0e-12_wp)
+    end do
+
+    call buildRadialLaplacian(rF, rC, dr, nr, 1_ip, sub, diag, sup)
+    u = rC
+    do j = 1_ip, nr - 1_ip
+      lu = diag(j) * u(j) + sup(j) * u(j + 1_ip)
+      if (j > 1_ip) lu = lu + sub(j) * u(j - 1_ip)
+      @assertEqual(0.0_wp, lu, 1.0e-12_wp)
+    end do
+
+    call buildRadialLaplacian(rF, rC, dr, nr, 2_ip, sub, diag, sup)
+    u = rC**2
+    do j = 1_ip, nr - 1_ip
+      lu = diag(j) * u(j) + sup(j) * u(j + 1_ip)
+      if (j > 1_ip) lu = lu + sub(j) * u(j - 1_ip)
+      @assertEqual(0.0_wp, lu, 1.0e-12_wp)
+    end do
+
+    ! Stretched grid: exact M-self-adjointness <u, L_m v>_M == <L_m u, v>_M for m = 0..3
+    rMax = 25.0_wp
+    call buildRadialGrid(nr, 12_ip, 1.12_wp, rMax, rF, rC, dr, rA, nCore)
+    do j = 1_ip, nr
+      u(j) = sin(0.37_wp * real(j, kind=wp)) * exp(-0.02_wp * rC(j)**2)
+      v(j) = cos(0.53_wp * real(j, kind=wp)) * exp(-0.03_wp * rC(j)**2)
+    end do
+
+    do m = 0_ip, 3_ip
+      call buildRadialLaplacian(rF, rC, dr, nr, m, sub, diag, sup)
+      do j = 1_ip, nr
+        LuVec(j) = diag(j) * u(j)
+        LvVec(j) = diag(j) * v(j)
+        if (j > 1_ip) then
+          LuVec(j) = LuVec(j) + sub(j) * u(j - 1_ip)
+          LvVec(j) = LvVec(j) + sub(j) * v(j - 1_ip)
+        end if
+        if (j < nr) then
+          LuVec(j) = LuVec(j) + sup(j) * u(j + 1_ip)
+          LvVec(j) = LvVec(j) + sup(j) * v(j + 1_ip)
+        end if
+      end do
+      lhs = sum(rA * u * LvVec)
+      rhs = sum(rA * LuVec * v)
+      @assertEqual(lhs, rhs, 1.0e-12_wp * max(1.0_wp, abs(lhs)))
+    end do
+  end subroutine testLaplacianExactnessAndSelfAdjointness
+
+
+  @test
+  subroutine testCNUnitarityUniformAndStretched()
+    integer(kind=ip), parameter :: nr = 48_ip
+    integer(kind=ip) :: nCore, m, istep, igrid
+    real(kind=wp) :: rMax, stretch, e0, e1, h, kz2p
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+    real(kind=wp) :: sub(nr), diag(nr), sup(nr)
+    complex(kind=wp) :: u(nr)
+
+    h = 0.08_wp
+    kz2p = 50.0_wp
+
+    do igrid = 1_ip, 2_ip
+      stretch = merge(1.0_wp, 1.08_wp, igrid == 1_ip)
+      rMax = 24.0_wp
+      call buildRadialGrid(nr, 20_ip, stretch, rMax, rF, rC, dr, rA, nCore)
+
+      do m = 0_ip, 2_ip
+        call buildRadialLaplacian(rF, rC, dr, nr, m, sub, diag, sup)
+        u = cmplx((rC**m) * exp(-(rC / 3.0_wp)**2), &
+                  0.3_wp * (rC**m) * exp(-(rC / 2.5_wp)**2), kind=wp)
+        e0 = radialEnergy(u, rA)
+        do istep = 1_ip, 20_ip
+          call cnStepRadial(u, sub, diag, sup, nr, h, kz2p, 1_ip)
+        end do
+        e1 = radialEnergy(u, rA)
+        @assertEqual(e0, e1, 1.0e-12_wp * e0)
+      end do
+    end do
+  end subroutine testCNUnitarityUniformAndStretched
+
+
+  @test
+  subroutine testCNGaussianBeamDiffractionAnalytic()
+    ! Free-space propagation over one Rayleigh range zR = kz2 * w0^2 / 2.
+    ! Analytic solution of dA/dz = -(i / (2 kz2)) L_m A:
+    !   m = 0: A(r, z) = (1 / q) * exp(-r^2 / (w0^2 * q)),  q = 1 - i z/zR
+    !   m = 1: A(r, z) = (r / q^2) * exp(-r^2 / (w0^2 * q))
+    integer(kind=ip), parameter :: nr = 120_ip
+    integer(kind=ip), parameter :: nSteps = 40_ip
+    integer(kind=ip) :: nCore, istep
+    real(kind=wp) :: rMax, w0, kz2p, zR, dz, relErr
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+    real(kind=wp) :: sub(nr), diag(nr), sup(nr)
+    complex(kind=wp) :: u(nr), uExact(nr), qFac
+
+    w0 = 2.0_wp
+    kz2p = 10.0_wp
+    zR = 0.5_wp * kz2p * w0 * w0
+    dz = zR / real(nSteps, kind=wp)
+
+    ! Uniform grid, m = 0
+    rMax = 18.0_wp
+    call buildRadialGrid(nr, nr, 1.0_wp, rMax, rF, rC, dr, rA, nCore)
+    call buildRadialLaplacian(rF, rC, dr, nr, 0_ip, sub, diag, sup)
+
+    u = cmplx(exp(-(rC / w0)**2), 0.0_wp, kind=wp)
+    do istep = 1_ip, nSteps
+      call cnStepRadial(u, sub, diag, sup, nr, dz, kz2p, 1_ip)
+    end do
+
+    qFac = cmplx(1.0_wp, -1.0_wp, kind=wp)
+    uExact = exp(-(rC / w0)**2 / qFac) / qFac
+    relErr = sqrt(radialEnergy(u - uExact, rA) / radialEnergy(uExact, rA))
+    @assertTrue(relErr < 5.0e-3_wp)
+    @assertEqual(1.0_wp / sqrt(2.0_wp), abs(u(1)), 5.0e-3_wp)
+
+    ! Stretched grid, m = 1 (Laguerre-Gaussian LG_{0,1})
+    rMax = 24.0_wp
+    call buildRadialGrid(nr, 60_ip, 1.03_wp, rMax, rF, rC, dr, rA, nCore)
+    call buildRadialLaplacian(rF, rC, dr, nr, 1_ip, sub, diag, sup)
+
+    u = cmplx(rC * exp(-(rC / w0)**2), 0.0_wp, kind=wp)
+    do istep = 1_ip, nSteps
+      call cnStepRadial(u, sub, diag, sup, nr, dz, kz2p, 1_ip)
+    end do
+
+    uExact = rC * exp(-(rC / w0)**2 / qFac) / (qFac * qFac)
+    relErr = sqrt(radialEnergy(u - uExact, rA) / radialEnergy(uExact, rA))
+    @assertTrue(relErr < 5.0e-3_wp)
+  end subroutine testCNGaussianBeamDiffractionAnalytic
+
+
+  @test
+  subroutine testAbsorberAndSmoothFilter()
+    integer(kind=ip), parameter :: nr = 48_ip
+    integer(kind=ip), parameter :: mMax = 1_ip
+    integer(kind=ip) :: nCore, m, im
+    real(kind=wp) :: rMax, e0, e1, e2, kNyq, cutoff, rate
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+    real(kind=wp) :: mask(nr), damp(nr)
+    real(kind=wp) :: subAll(nr, 0:mMax), diagAll(nr, 0:mMax), supAll(nr, 0:mMax)
+    complex(kind=wp) :: slab(nr, 2*mMax + 1)
+
+    rMax = 20.0_wp
+    call buildRadialGrid(nr, nr, 1.0_wp, rMax, rF, rC, dr, rA, nCore)
+    call radialMask(rC, nr, 16_ip, mask)
+    @assertEqual(0.0_wp, mask(1), 1.0e-15_wp)
+    @assertEqual(0.0_wp, mask(nr - 16_ip), 1.0e-15_wp)
+    @assertEqual(1.0_wp, mask(nr), 1.0e-14_wp)
+
+    do m = 0_ip, mMax
+      call buildRadialLaplacian(rF, rC, dr, nr, m, subAll(:, m), diagAll(:, m), supAll(:, m))
+    end do
+
+    ! Field concentrated in outer boundary layer must be damped
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      slab(:, im) = cmplx(exp(-((rC - 17.0_wp) / 1.5_wp)**2), 0.0_wp, kind=wp)
+    end do
+    e0 = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      e0 = e0 + radialEnergy(slab(:, im), rA)
+    end do
+
+    damp = 5.0_wp * mask
+    call applyRadialSlice(slab, nr, mMax, subAll, diagAll, supAll, dr(1), &
+                          0.1_wp, 50.0_wp, 50.0_wp, 200.0_wp, 15.0_wp, .false., .true., &
+                          10.0_wp, 0_ip, damp)
+    e1 = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      e1 = e1 + radialEnergy(slab(:, im), rA)
+    end do
+    @assertTrue(e1 < 0.8_wp * e0)
+
+    ! Smooth filter in cutoff transition band must be non-amplifying (|T| <= 1)
+    kNyq = 200.0_wp
+    cutoff = 30.0_wp
+    rate = 5.0_wp
+    call applyRadialSlice(slab, nr, mMax, subAll, diagAll, supAll, dr(1), &
+                          0.1_wp, cutoff, cutoff, kNyq, cutoff, .true., .true., &
+                          rate, 0_ip)
+    e2 = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      e2 = e2 + radialEnergy(slab(:, im), rA)
+    end do
+    @assertTrue(e2 <= e1 * (1.0_wp + 1.0e-12_wp))
+  end subroutine testAbsorberAndSmoothFilter
+
+
+  @test
+  subroutine testSeedProjectionAndParseval()
+    integer(kind=ip), parameter :: nr = 160_ip
+    integer(kind=ip), parameter :: mMax = 4_ip
+    integer(kind=ip) :: nCore, nModes
+    real(kind=wp) :: rMax, totPow, sigX, sigY
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+    real(kind=wp) :: env(nr, 2*mMax + 1), zeroIm(nr, 2*mMax + 1), mPow(2*mMax + 1)
+
+    nModes = 2_ip * mMax + 1_ip
+    rMax = 20.0_wp
+    call buildRadialGrid(nr, nr, 1.0_wp, rMax, rF, rC, dr, rA, nCore)
+    zeroIm = 0.0_wp
+
+    ! Axisymmetric Gaussian: integral of exp(-r^2 / sig^2) 2 pi r dr = pi * sig^2
+    sigX = 2.0_wp
+    call projectGaussianSeedRadial(rC, nr, mMax, sigX, sigX, env)
+    call radialSlicePower(env, zeroIm, rA, nr, nModes, totPow, mPow)
+    @assertEqual(pi * sigX * sigX, totPow, 1.0e-3_wp * pi * sigX * sigX)
+    @assertEqual(totPow, mPow(mToModeIndex(0_ip, mMax)), 1.0e-14_wp)
+
+    ! Elliptical Gaussian: integral = pi * sigX * sigY; populates m = 0, +-2, ...
+    sigX = 2.4_wp
+    sigY = 1.6_wp
+    call projectGaussianSeedRadial(rC, nr, mMax, sigX, sigY, env)
+    call radialSlicePower(env, zeroIm, rA, nr, nModes, totPow, mPow)
+    @assertEqual(pi * sigX * sigY, totPow, 2.0e-3_wp * pi * sigX * sigY)
+    @assertTrue(mPow(mToModeIndex(2_ip, mMax)) > 0.0_wp)
+    @assertEqual(mPow(mToModeIndex(2_ip, mMax)), mPow(mToModeIndex(-2_ip, mMax)), 1.0e-12_wp)
+  end subroutine testSeedProjectionAndParseval
+
+
+  @test
+  subroutine testInteractCylEnergyConservation()
+    ! Verify exact discrete adjointness / energy conservation of
+    ! getInteract_Cyl_kernel on a stretched grid with M = 2, including
+    ! particles inside cell 1 (near axis), uniform core, and stretched exterior.
+    integer(kind=ip), parameter :: nr = 20_ip, mMax = 2_ip, nz2 = 6_ip
+    integer(kind=ip), parameter :: nModes = 2_ip * mMax + 1_ip
+    integer(kind=ip), parameter :: ntrndsi = nr * nModes
+    integer(kind=ip), parameter :: nTot = ntrndsi * nz2
+    integer(kind=ipl), parameter :: nElecs = 12_ipl
+
+    integer(kind=ip) :: nCore, ir, im, iz, idx
+    integer(kind=ipl) :: i
+    real(kind=wp) :: rMax, dz2, seta, lhsField, rhsElec, ang, rad
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+    real(kind=wp) :: sAr(nTot), sAi(nTot), sDADzr(nTot), sDADzi(nTot)
+    real(kind=wp) :: sx(nElecs), sy(nElecs), sz2(nElecs)
+    real(kind=wp) :: spr(nElecs), spi(nElecs), sgam(nElecs)
+    real(kind=wp) :: chi(nElecs), sp2(nElecs), sFr(nElecs), sFi(nElecs)
+    type(tSimulationFlags) :: flags
+
+    rMax = 12.0_wp
+    dz2 = 0.25_wp
+    seta = 0.05_wp
+    call buildRadialGrid(nr, 8_ip, 1.1_wp, rMax, rF, rC, dr, rA, nCore)
+
+    do idx = 1_ip, nTot
+      sAr(idx) = sin(0.31_wp * real(idx, kind=wp))
+      sAi(idx) = cos(0.47_wp * real(idx, kind=wp))
+    end do
+    sDADzr = 0.0_wp
+    sDADzi = 0.0_wp
+    sFr = 0.0_wp
+    sFi = 0.0_wp
+
+    do i = 1_ipl, nElecs
+      if (i == 1_ipl) then
+        rad = 0.0_wp                    ! exact origin
+      else if (i <= 3_ipl) then
+        rad = 0.35_wp * real(i - 1_ipl, kind=wp) * rC(1)  ! near-axis cell 1
+      else
+        rad = rC(1) + (rC(nr - 1_ip) - rC(1)) * real(i - 3_ipl, kind=wp) / real(nElecs - 2_ipl, kind=wp)
+      end if
+      ang = 0.73_wp * real(i, kind=wp)
+      sx(i) = rad * cos(ang)
+      sy(i) = rad * sin(ang)
+      sz2(i) = dz2 * (0.2_wp + 3.7_wp * real(i - 1_ipl, kind=wp) / real(nElecs, kind=wp))
+      spr(i) = 0.5_wp * sin(1.1_wp * real(i, kind=wp))
+      spi(i) = 0.4_wp * cos(0.9_wp * real(i, kind=wp))
+      sgam(i) = 1.0_wp + 0.01_wp * real(i, kind=wp)
+      chi(i) = 0.2_wp + 0.05_wp * real(i, kind=wp)
+      sp2(i) = 0.8_wp + 0.02_wp * real(i, kind=wp)
+    end do
+
+    flags%inner_xy_ok = .true.
+    flags%parallel_arrays_ok = .true.
+
+    call getInteract_Cyl_kernel(sx, sy, sz2, sAr, sAi, sDADzr, sDADzi, &
+                                sFr, sFi, spr, spi, sgam, seta, &
+                                chi, sp2, rC, rA, nCore, dr(1), &
+                                dz2, nr, mMax, ntrndsi, nz2, 1_ip, nz2, &
+                                .true., nElecs, flags)
+
+    @assertTrue(flags%inner_xy_ok)
+    @assertTrue(flags%parallel_arrays_ok)
+
+    ! Discrete field inner product: sum_{ir, im, iz} (A_cell(ir) * dz2) * (Ar*dAr + Ai*dAi)
+    lhsField = 0.0_wp
+    do iz = 1_ip, nz2
+      do im = 1_ip, nModes
+        do ir = 1_ip, nr
+          idx = ir + nr * (im - 1_ip) + ntrndsi * (iz - 1_ip)
+          lhsField = lhsField + (rA(ir) * dz2) * (sAr(idx) * sDADzr(idx) + sAi(idx) * sDADzi(idx))
+        end do
+      end do
+    end do
+
+    ! Discrete particle work: sum_i chi_i * (1 + eta p2_i) / gam_i * (spr_i * Fr_i + spi_i * Fi_i)
+    rhsElec = 0.0_wp
+    do i = 1_ipl, nElecs
+      rhsElec = rhsElec + chi(i) * (1.0_wp + seta * sp2(i)) / sgam(i) * &
+                          (spr(i) * sFr(i) + spi(i) * sFi(i))
+    end do
+
+    @assertEqual(rhsElec, lhsField, 1.0e-12_wp * max(1.0_wp, abs(rhsElec)))
+  end subroutine testInteractCylEnergyConservation
+
+
+  @test
+  subroutine testChkRadialValidation()
+    logical :: qOK
+
+    ! Save/set clean defaults
+    qRadial_G = .true.
+    NR_G = 40_ip
+    iMaxAzimMode_G = 2_ip
+    iRadialBoundNodes_G = 16_ip
+    iRadialDiffMethod_G = iRadialDiffCN_CG
+    iRadialCNSubsteps_G = 0_ip
+    sRadialStretch_G = 1.05_wp
+    iRadialCoreNodes_G = -1_ip
+    qAveraged_G = .false.
+    iAvgHarmonics_G = 0_ip
+    iFieldSeedType_G = iSimpleSeed_G
+
+    ! Valid Crank-Nicolson setup
+    call chkRadial(.false., .true., .false., qOK)
+    @assertTrue(qOK)
+
+    ! Rejects 1D + radial
+    call chkRadial(.true., .false., .false., qOK)
+    @assertFalse(qOK)
+
+    ! Rejects scaffolded DHT solver until implemented
+    iRadialDiffMethod_G = iRadialDiffDHT_CG
+    call chkRadial(.false., .true., .false., qOK)
+    @assertFalse(qOK)
+    iRadialDiffMethod_G = iRadialDiffCN_CG
+
+    ! Rejects mesh too narrow for absorbing boundary
+    NR_G = 18_ip
+    call chkRadial(.false., .true., .false., qOK)
+    @assertFalse(qOK)
+    NR_G = 40_ip
+
+    ! Rejects stretch < 1
+    sRadialStretch_G = 0.9_wp
+    call chkRadial(.false., .true., .false., qOK)
+    @assertFalse(qOK)
+    sRadialStretch_G = 1.0_wp
+
+    ! Rejects even averaged harmonics
+    qAveraged_G = .true.
+    iAvgHarmonics_G(1) = 2_ip
+    call chkRadial(.false., .true., .false., qOK)
+    @assertFalse(qOK)
+
+    ! Reset global state so other unit tests in the binary see defaults
+    qRadial_G = .false.
+    qAveraged_G = .false.
+    iAvgHarmonics_G = 0_ip
+  end subroutine testChkRadialValidation
+
+end module testRadialGrid

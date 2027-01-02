@@ -45,10 +45,12 @@ module LocalDiff
 use puffin_kinds, only: WP, IP
 use puffin_mpiInfo, only: tProcInfo_G
 use transforms, only: Afftw, tTransInfo_G, pi
-use puffin_fftw3, only: fftw_alloc_complex, fftw_plan_dft_3d, fftw_execute_dft, &
-  FFTW_FORWARD, FFTW_BACKWARD, FFTW_MEASURE, FFTW_ESTIMATE
+use puffin_fftw3, only: fftw_alloc_complex, fftw_plan_dft_3d, fftw_plan_many_dft, &
+  fftw_execute_dft, FFTW_FORWARD, FFTW_BACKWARD, FFTW_MEASURE, FFTW_ESTIMATE
 use Globals, only: NX_G, NY_G, NZ2_G, sLengthOfElmZ2_G, kx_G, ky_G, fieldMesh, iPeriodic, &
-  sfilt, sperwaves_G, iDiffHalo, qDiffBlend
+  sfilt, sperwaves_G, iDiffHalo, qDiffBlend, qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, &
+  r_f_G, r_c_G, r_dr_G, sRadialDr0_G, iRadialCNSubsteps_G, iRadialDiffMethod_G
+use RadialGrid, only: buildRadialLaplacian, applyRadialSliceMethod
 use mpi, only: MPI_ALLGATHER, MPI_INTEGER, MPI_ISSEND, MPI_RECV, MPI_WAITALL, &
   MPI_DOUBLE_PRECISION, MPI_STATUS_SIZE
 
@@ -102,6 +104,8 @@ integer, allocatable, save :: starts(:), counts(:)   ! first z2 slice and slab s
 type(C_PTR), save :: cbuf, fplanL, bplanL
 complex(C_DOUBLE_COMPLEX), pointer, save :: Aext(:,:,:)
 real(kind=wp), allocatable, save :: kz2Ext(:), kperp2(:,:)
+real(kind=wp), allocatable, save :: rSubL(:,:), rDiagL(:,:), rSupL(:,:)
+integer(kind=ip), save :: nT1 = 0_ip, nT2 = 0_ip
 type(tRun), allocatable, save :: sends(:), recvs(:), selfs(:)
 
 ! Halo send buffers and their requests, one per send run, kept between calls
@@ -700,10 +704,13 @@ subroutine initLocal(qMeasure)
   type(tRun), allocatable :: runs(:)
   integer :: p, me, nproc, i, flag
   integer(kind=ip) :: maxk, m
+  integer(C_INT) :: nArr(1), howmanyC, strideC, distC
   real(kind=wp) :: Lext
 
   me = tProcInfo_G%rank
   nproc = tProcInfo_G%size
+  nT1 = merge(NR_G, NX_G, qRadial_G)
+  nT2 = merge(nModes_G, NY_G, qRadial_G)
 
   allocate(sends(0), recvs(0), selfs(0))
   do p = 0, nproc - 1
@@ -721,26 +728,51 @@ subroutine initLocal(qMeasure)
 
   allocate(sbuf(size(sends)), sreq(size(sends)), sstats(MPI_STATUS_SIZE, max(size(sends), 1)))
   do i = 1, size(sends)
-    allocate(sbuf(i)%a(NX_G, NY_G, sends(i)%n))
+    allocate(sbuf(i)%a(nT1, nT2, sends(i)%n))
   end do
 
   if (qDiffBlend) then
     allocate(rbuf(size(recvs)), rreq(size(recvs)), rstats(MPI_STATUS_SIZE, max(size(recvs), 1)))
     do i = 1, size(recvs)
-      allocate(rbuf(i)%a(NX_G, NY_G, recvs(i)%n))
+      allocate(rbuf(i)%a(nT1, nT2, recvs(i)%n))
     end do
   end if
 
   if (nLoc > 0) then
     nExt = niceLength(nLoc + 2_ip * wL)
-    cbuf = fftw_alloc_complex(int(NX_G * NY_G * nExt, C_SIZE_T))
-    call c_f_pointer(cbuf, Aext, [NX_G, NY_G, nExt])
+    cbuf = fftw_alloc_complex(int(nT1 * nT2 * nExt, C_SIZE_T))
+    call c_f_pointer(cbuf, Aext, [nT1, nT2, nExt])
     flag = merge(FFTW_MEASURE, FFTW_ESTIMATE, qMeasure)
-    fplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
-                              Aext, Aext, FFTW_FORWARD, flag)
-    bplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
-                              Aext, Aext, FFTW_BACKWARD, flag)
-    allocate(kz2Ext(0:nExt-1), kperp2(NX_G, NY_G))
+    if (qRadial_G) then
+      nArr(1) = int(nExt, C_INT)
+      howmanyC = int(nT1 * nT2, C_INT)
+      strideC = howmanyC
+      distC = 1_C_INT
+      fplanL = fftw_plan_many_dft(1_C_INT, nArr, howmanyC, &
+                                  Aext, nArr, strideC, distC, &
+                                  Aext, nArr, strideC, distC, &
+                                  FFTW_FORWARD, flag)
+      bplanL = fftw_plan_many_dft(1_C_INT, nArr, howmanyC, &
+                                  Aext, nArr, strideC, distC, &
+                                  Aext, nArr, strideC, distC, &
+                                  FFTW_BACKWARD, flag)
+      allocate(rSubL(NR_G, 0:iMaxAzimMode_G), rDiagL(NR_G, 0:iMaxAzimMode_G), &
+               rSupL(NR_G, 0:iMaxAzimMode_G))
+      do m = 0_ip, iMaxAzimMode_G
+        call buildRadialLaplacian(r_f_G, r_c_G, r_dr_G, NR_G, m, &
+                                  rSubL(:, m), rDiagL(:, m), rSupL(:, m))
+      end do
+    else
+      fplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
+                                Aext, Aext, FFTW_FORWARD, flag)
+      bplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
+                                Aext, Aext, FFTW_BACKWARD, flag)
+      allocate(kperp2(NX_G, NY_G))
+      do i = 1, NY_G
+        kperp2(:, i) = kx_G**2 + ky_G(i-1)**2   ! kx_G, ky_G are 0-based
+      end do
+    end if
+    allocate(kz2Ext(0:nExt-1))
     if (qDiffBlend) wBlend = blendWeight([(m, m = 0, nExt - 1)], nLoc, wL)
     Lext = real(nExt, kind=wp) * sLengthOfElmZ2_G
     maxk = ceiling(real(nExt, kind=wp) / 2.0_wp)
@@ -750,9 +782,6 @@ subroutine initLocal(qMeasure)
       else
         kz2Ext(m) = 2.0_wp * pi * real(m, kind=wp) / Lext
       end if
-    end do
-    do i = 1, NY_G
-      kperp2(:, i) = kx_G**2 + ky_G(i-1)**2   ! kx_G, ky_G are 0-based
     end do
   end if
 
@@ -801,7 +830,7 @@ subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
 !     contiguous, and the receive is blocking.
 
     do i = 1, size(recvs)
-      cnt = 2 * NX_G * NY_G * int(recvs(i)%n)
+      cnt = 2 * int(nT1 * nT2 * recvs(i)%n)
       call MPI_RECV(Aext(:, :, recvs(i)%e0+1:recvs(i)%e0+recvs(i)%n), cnt, MPI_DOUBLE_PRECISION, &
                     recvs(i)%owner, recvs(i)%id, tProcInfo_G%comm, stat, ierr)
     end do
@@ -820,19 +849,38 @@ subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
   cutoff = filterCutoff()
 
   call fftw_execute_dft(fplanL, Aext, Aext)
-  do iz = 0, nExt - 1
-    if (qSmooth) then
-      call applySmoothSlice(Aext(:, :, iz+1), h, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), &
-                            pi / sLengthOfElmZ2_G, cutoff, qFilt, rate)
-    else
-      Aext(:, :, iz+1) = Aext(:, :, iz+1) * &
-        diffTransfer(h, kperp2, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), pi / sLengthOfElmZ2_G, &
-                     cutoff, qSmooth, qFilt, rate)
-    end if
-  end do
+  if (qRadial_G) then
+    do iz = 0, nExt - 1
+      call applyRadialSliceMethod(Aext(:, :, iz+1), NR_G, iMaxAzimMode_G, &
+                                  rSubL, rDiagL, rSupL, sRadialDr0_G, &
+                                  h, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), &
+                                  pi / sLengthOfElmZ2_G, cutoff, qSmooth, qFilt, rate, &
+                                  iRadialCNSubsteps_G, iRadialDiffMethod_G)
+    end do
+  else
+    do iz = 0, nExt - 1
+      if (qSmooth) then
+        call applySmoothSlice(Aext(:, :, iz+1), h, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), &
+                              pi / sLengthOfElmZ2_G, cutoff, qFilt, rate)
+      else
+        Aext(:, :, iz+1) = Aext(:, :, iz+1) * &
+          diffTransfer(h, kperp2, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), pi / sLengthOfElmZ2_G, &
+                       cutoff, qSmooth, qFilt, rate)
+      end if
+    end do
+  end if
   call fftw_execute_dft(bplanL, Aext, Aext)
 
-  if (qDiffBlend) then
+  if (qRadial_G) then
+    if (qDiffBlend) then
+      do iz = 1, nExt
+        Aext(:, :, iz) = (wBlend(iz) / real(nExt, kind=wp)) * Aext(:, :, iz)
+      end do
+      call returnOverlaps()
+    else
+      Afftw(:, :, 1:nLoc) = Aext(:, :, wL+1:wL+nLoc) / real(nExt, kind=wp)
+    end if
+  else if (qDiffBlend) then
     do iz = 1, nExt
       Aext(:, :, iz) = (wBlend(iz) / real(NX_G * NY_G * nExt, kind=wp)) * Aext(:, :, iz)
     end do

@@ -35,7 +35,9 @@ use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, nspinDX, nspinDY, sL
   totUndLineLength, iWriteNthSteps, iIntWriteNthSteps, cmd_call_G, zFileName_G, zBFile_G, &
   zSFile_G, ioutInfo_G, frecvs, fdispls, qElectronsEvolve_G, qFieldEvolve_G, &
   qElectronFieldCoupling_G, qDiffraction_G, qFocussing_G, qFilter, qDump_G, &
-  qMod_G, qResume, qWrite, qOneD_G, qAveraged_G, qscaled_G, qInitWrLat_G, qDumpEnd_G
+  qMod_G, qResume, qWrite, qOneD_G, qAveraged_G, qRadial_G, NR_G, iMaxAzimMode_G, nModes_G, &
+  iRadialDiffMethod_G, sFModelLengthR_G, sRadialStretch_G, r_c_G, r_f_G, r_area_G, qscaled_G, &
+  qInitWrLat_G, qDumpEnd_G
 
 implicit none (type, external)
 
@@ -129,6 +131,30 @@ subroutine PopulateFieldMeshFromGlobals(mesh)
     ! Flags
     mesh%is_1d = qOneD_G
     mesh%equal_xy_spacing = qEquiXY_G
+
+    ! Cylindrical / radial grid
+    mesh%is_radial = qRadial_G
+    mesh%nr = NR_G
+    mesh%max_azim_mode = iMaxAzimMode_G
+    mesh%n_modes = nModes_G
+    mesh%radial_diff_method = iRadialDiffMethod_G
+    mesh%r_max = sFModelLengthR_G
+    mesh%radial_stretch = sRadialStretch_G
+    if (allocated(mesh%r_centers)) deallocate(mesh%r_centers)
+    if (allocated(mesh%r_faces)) deallocate(mesh%r_faces)
+    if (allocated(mesh%r_area)) deallocate(mesh%r_area)
+    if (allocated(r_c_G)) then
+        allocate(mesh%r_centers(size(r_c_G)))
+        mesh%r_centers = r_c_G
+    end if
+    if (allocated(r_f_G)) then
+        allocate(mesh%r_faces(0:size(r_f_G)-1))
+        mesh%r_faces = r_f_G
+    end if
+    if (allocated(r_area_G)) then
+        allocate(mesh%r_area(size(r_area_G)))
+        mesh%r_area = r_area_G
+    end if
 
 end subroutine PopulateFieldMeshFromGlobals
 
