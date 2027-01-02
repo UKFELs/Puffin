@@ -97,7 +97,7 @@ def beam_slices(h):
     return on
 
 
-def history(d, fold=1.0):
+def history(d, fold=1.0, whole_beam_gamma=False):
     z, ppk, en, g, sg, b = [], [], [], [], [], []
     a = None
     for f in files(d, "integrated"):
@@ -108,7 +108,15 @@ def history(d, fold=1.0):
             ppk.append(float(np.max(smooth(p, window_nodes(a, len(p), fold)))))
             en.append(float(pvd.pulse_energy(p, a)))
             on = beam_slices(h)
-            g.append(float(np.mean(mid(on("meanGamma")))))
+            if whole_beam_gamma:
+                cur = h["beamCurrent"][()]
+                mg = h["meanGamma"][()]
+                idx = np.round(np.linspace(0, len(cur) - 1, len(mg))).astype(int)
+                w = cur[idx]
+                good = (w > 0.0) & (mg > 0.0)
+                g.append(float(np.sum(mg[good] * w[good]) / np.sum(w[good])))
+            else:
+                g.append(float(np.mean(mid(on("meanGamma")))))
             sg.append(float(np.mean(mid(on("meanSigmaGamma")))))
             b.append(float(abs(np.mean(mid(on("bunchingFundamental"))))))
     return a, [np.array(v) for v in (z, ppk, en, g, sg, b)]
@@ -721,7 +729,7 @@ def make_fig3_clara_lattice(runs_dir, res, out_png):
     H = {}
     for key, lab, c, ls in entries:
         d = os.path.join(base, key)
-        a, (z, ppk, en, g, sg, b) = H[key] = history(d)
+        a, (z, ppk, en, g, sg, b) = H[key] = history(d, whole_beam_gamma=True)
         # Skip z=0 zero-power point on log plots
         pos = ppk > 0
         lw = 2.0 if key == "rad_nr64_m2_stretch_blend" else 1.55
@@ -830,7 +838,7 @@ def make_fig3_clara_lattice(runs_dir, res, out_png):
     ax["P"].set_ylabel("W")
     ax["E"].set_title("Radiation pulse energy", loc="left", pad=14)
     ax["E"].set_ylabel("J")
-    ax["g"].set_title("Beam mean energy (⟨γ⟩/γr − 1) × 10⁵", loc="left", pad=14)
+    ax["g"].set_title("Beam energy (⟨γ⟩/γr − 1)×10⁵ (full beam)", loc="left", pad=14, fontsize=10.2)
     ax["b"].set_title("|Bunching| (bunchingFundamental, flat-top mean)", loc="left", pad=14)
     ax["prof"].set_title("Temporal power profile, end", loc="left")
     ax["prof"].set_xlabel("ct − z (µm)")
