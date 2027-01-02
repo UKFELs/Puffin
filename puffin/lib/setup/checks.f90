@@ -22,7 +22,7 @@ use Globals, only: qRndFj_G, sSigFj_G, qRndEj_G, sSigEj_G, gExtEj_G, sStepSize, 
                    iFieldSeedType_G, iReadH5Field_G, fieldMesh, iPeriodic, iAvgHarmonics_G, &
                    qSmoothFilter, sperwaves_G, qOneD_G, qDiffLocal, iDiffHalo, &
                    qRadial_G, NR_G, iMaxAzimMode_G, iRadialBoundNodes_G, iRadialDiffMethod_G, &
-                   iRadialCNSubsteps_G, sRadialStretch_G, iRadialCoreNodes_G
+                   iRadialCNSubsteps_G, sRadialStretch_G, iRadialCoreNodes_G, nspinDR
 use RadialGrid, only: iRadialDiffCN_CG, iRadialDiffDHT_CG
 use puffin_mpiInfo, only: tProcInfo_G
 use particleFunctions, only: iTopHatDistribution_CG, gaussian
@@ -647,6 +647,16 @@ subroutine chkRadial(qOneD, qDiffraction, qResumeIn, qOK)
       print "(a)", " ERROR: iRadialCoreNodes must be > 0 (or < 0 for automatic)."
     end if
     call log_error("iRadialCoreNodes must be > 0 or < 0 (automatic).", tErrorLog_G)
+    return
+  end if
+
+  if (nspinDR >= 0_ip .and. (nspinDR < 2_ip .or. nspinDR > NR_G)) then
+    qOK = .false.
+    if (tProcInfo_G%qRoot) then
+      print "(a,i0,a,i0,a)", " ERROR: nspinDR = ", nspinDR, &
+            " must be < 0 (automatic) or between 2 and iNumNodesR (", NR_G, ")."
+    end if
+    call log_error("nspinDR must be < 0 (automatic) or in [2, iNumNodesR].", tErrorLog_G)
     return
   end if
 

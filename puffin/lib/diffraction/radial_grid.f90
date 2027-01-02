@@ -152,15 +152,23 @@ contains
     real(kind=wp), intent(in) :: r, rCenters(:), dr0
     integer(kind=ip), intent(in) :: nCore, nrMax
 
-    integer(kind=ip) :: lo, hi, mid
+    integer(kind=ip) :: lo, hi, mid, nCoreEff
 
-    if (nCore >= 2_ip .and. r < rCenters(nCore)) then
+    nCoreEff = min(nCore, nrMax)
+    if (nCoreEff >= 2_ip .and. r < rCenters(nCoreEff)) then
       j = floor((r - rCenters(1)) / dr0, kind=ip) + 1_ip
-      j = max(1_ip, min(j, nCore - 1_ip))
+      j = max(1_ip, min(j, nCoreEff - 1_ip))
+      ! Guard against cumulative floating-point drift in rCenters
+      do while (j > 1_ip .and. r < rCenters(j))
+        j = j - 1_ip
+      end do
+      do while (j < nrMax - 1_ip .and. r >= rCenters(j + 1_ip))
+        j = j + 1_ip
+      end do
       return
     end if
 
-    lo = max(1_ip, nCore)
+    lo = max(1_ip, min(nCoreEff, nrMax - 1_ip))
     hi = nrMax
     do while (hi - lo > 1_ip)
       mid = (lo + hi) / 2_ip
@@ -305,8 +313,8 @@ contains
 
     integer(kind=ip) :: j, isub
     real(kind=wp) :: hSub, alpha
-    complex(kind=wp) :: ia, lhsD, lhsL, lhsU, invPiv, rhsVal
-    complex(kind=wp) :: cPrime(nr), dPrime(nr)
+    complex(kind=wp) :: ia, lhsD, lhsL, lhsU, rhsVal
+    complex(kind=wp) :: invPiv(nr), cPrime(nr), dPrime(nr)
     real(kind=wp) :: halfDecay(nr)
     logical :: qDamp
 
@@ -321,15 +329,15 @@ contains
 
     ! Forward-elimination multipliers depend only on the matrix (constant across sub-steps)
     lhsD = (1.0_wp, 0.0_wp) + ia * diag(1)
-    invPiv = (1.0_wp, 0.0_wp) / lhsD
-    cPrime(1) = (ia * sup(1)) * invPiv
+    invPiv(1) = (1.0_wp, 0.0_wp) / lhsD
+    cPrime(1) = (ia * sup(1)) * invPiv(1)
 
     do j = 2_ip, nr
       lhsL = ia * sub(j)
       lhsD = (1.0_wp, 0.0_wp) + ia * diag(j)
       lhsU = ia * sup(j)
-      invPiv = (1.0_wp, 0.0_wp) / (lhsD - lhsL * cPrime(j - 1_ip))
-      cPrime(j) = lhsU * invPiv
+      invPiv(j) = (1.0_wp, 0.0_wp) / (lhsD - lhsL * cPrime(j - 1_ip))
+      cPrime(j) = lhsU * invPiv(j)
     end do
 
     do isub = 1_ip, nSub
@@ -339,15 +347,13 @@ contains
       ! Form RHS = (I - i * alpha * L_m) u and run Thomas forward sweep
       rhsVal = ((1.0_wp, 0.0_wp) - ia * diag(1)) * u(1)
       if (nr >= 2_ip) rhsVal = rhsVal - (ia * sup(1)) * u(2)
-      lhsD = (1.0_wp, 0.0_wp) + ia * diag(1)
-      dPrime(1) = rhsVal / lhsD
+      dPrime(1) = rhsVal * invPiv(1)
 
       do j = 2_ip, nr
         rhsVal = -(ia * sub(j)) * u(j - 1_ip) + ((1.0_wp, 0.0_wp) - ia * diag(j)) * u(j)
         if (j < nr) rhsVal = rhsVal - (ia * sup(j)) * u(j + 1_ip)
         lhsL = ia * sub(j)
-        lhsD = (1.0_wp, 0.0_wp) + ia * diag(j)
-        dPrime(j) = (rhsVal - lhsL * dPrime(j - 1_ip)) / (lhsD - lhsL * cPrime(j - 1_ip))
+        dPrime(j) = (rhsVal - lhsL * dPrime(j - 1_ip)) * invPiv(j)
       end do
 
       ! Back substitution
@@ -428,9 +434,12 @@ contains
 
     integer(kind=ip) :: im, mAbs, nModes, nSub
     real(kind=wp) :: su, dFac
+    real(kind=wp) :: halfDecay(nr), fullDecay(nr)
     complex(kind=wp) :: uWork(nr)
+    logical :: qDamp
 
     nModes = 2_ip * mMax + 1_ip
+    qDamp = present(dampRate)
 
     if (.not. qSmooth) then
       if ((kz2p > cutoff) .or. (kz2p < -cutoff)) then
@@ -438,7 +447,7 @@ contains
           nSub = cnSubsteps(h, kz2p, drMin, nFixedSub)
           do im = 1_ip, nModes
             mAbs = abs(modeIndexToM(im, mMax))
-            if (present(dampRate)) then
+            if (qDamp) then
               call cnStepRadial(slab(:, im), subAll(:, mAbs), diagAll(:, mAbs), &
                                 supAll(:, mAbs), nr, h, kz2p, nSub, dampRate)
             else
@@ -448,12 +457,22 @@ contains
           end do
         end if
       else
-        if (qFilt) slab = (0.0_wp, 0.0_wp)
+        if (qFilt) then
+          slab = (0.0_wp, 0.0_wp)
+        else if (qDamp) then
+          fullDecay = exp(-h * dampRate)
+          do im = 1_ip, nModes
+            slab(:, im) = fullDecay * slab(:, im)
+          end do
+        end if
       end if
       return
     end if
 
-    ! Smooth filter path (identical S, U, D to LocalDiff::applySmoothSlice)
+    ! Smooth filter path (identical S, U, D to LocalDiff::applySmoothSlice).
+    ! When radial damping is supplied, Strang-split it around the entire
+    ! (1 - su)*I + su*P_CN update so the absorbing layer acts uniformly across
+    ! all frequencies (including the Nyquist taper and low-k band where su -> 0).
     su = smoothWindowLocal(abs(kz2p), cutoff) * &
          (1.0_wp - blendLocal((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq)))
     dFac = 1.0_wp
@@ -462,21 +481,26 @@ contains
     end if
 
     if (su > 1.0e-14_wp .and. kz2p /= 0.0_wp) then
+      if (qDamp) halfDecay = exp(-0.5_wp * h * dampRate)
       nSub = cnSubsteps(h, kz2p, drMin, nFixedSub)
       do im = 1_ip, nModes
         mAbs = abs(modeIndexToM(im, mMax))
+        if (qDamp) slab(:, im) = halfDecay * slab(:, im)
         uWork = slab(:, im)
-        if (present(dampRate)) then
-          call cnStepRadial(uWork, subAll(:, mAbs), diagAll(:, mAbs), &
-                            supAll(:, mAbs), nr, h, kz2p, nSub, dampRate)
-        else
-          call cnStepRadial(uWork, subAll(:, mAbs), diagAll(:, mAbs), &
-                            supAll(:, mAbs), nr, h, kz2p, nSub)
-        end if
+        call cnStepRadial(uWork, subAll(:, mAbs), diagAll(:, mAbs), &
+                          supAll(:, mAbs), nr, h, kz2p, nSub)
         slab(:, im) = dFac * ((1.0_wp - su) * slab(:, im) + su * uWork)
+        if (qDamp) slab(:, im) = halfDecay * slab(:, im)
       end do
-    else if (dFac /= 1.0_wp) then
-      slab = slab * dFac
+    else
+      if (qDamp) then
+        fullDecay = dFac * exp(-h * dampRate)
+        do im = 1_ip, nModes
+          slab(:, im) = fullDecay * slab(:, im)
+        end do
+      else if (dFac /= 1.0_wp) then
+        slab = slab * dFac
+      end if
     end if
 
   end subroutine applyRadialSlice

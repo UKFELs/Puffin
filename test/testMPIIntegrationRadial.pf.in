@@ -24,7 +24,7 @@ module @RAD_MODULE@
   use puffin_mpiInfo, only: tProcInfo_G
   implicit none
 
-  real(kind=wp), parameter :: tol = 1.0e-10_wp
+  real(kind=wp), parameter :: tol = @RAD_REF_TOL@_wp
 
 contains
 

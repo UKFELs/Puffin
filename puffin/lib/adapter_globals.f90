@@ -217,6 +217,30 @@ subroutine UpdateGlobalsFromFieldMesh(mesh)
     qOneD_G = mesh%is_1d
     qEquiXY_G = mesh%equal_xy_spacing
 
+    ! Cylindrical / radial grid
+    qRadial_G = mesh%is_radial
+    NR_G = mesh%nr
+    iMaxAzimMode_G = mesh%max_azim_mode
+    nModes_G = mesh%n_modes
+    iRadialDiffMethod_G = mesh%radial_diff_method
+    sFModelLengthR_G = mesh%r_max
+    sRadialStretch_G = mesh%radial_stretch
+    if (allocated(mesh%r_centers)) then
+        if (allocated(r_c_G)) deallocate(r_c_G)
+        allocate(r_c_G(size(mesh%r_centers)))
+        r_c_G = mesh%r_centers
+    end if
+    if (allocated(mesh%r_faces)) then
+        if (allocated(r_f_G)) deallocate(r_f_G)
+        allocate(r_f_G(0:size(mesh%r_faces) - 1))
+        r_f_G = mesh%r_faces
+    end if
+    if (allocated(mesh%r_area)) then
+        if (allocated(r_area_G)) deallocate(r_area_G)
+        allocate(r_area_G(size(mesh%r_area)))
+        r_area_G = mesh%r_area
+    end if
+
 end subroutine UpdateGlobalsFromFieldMesh
 
 ! ============================================================================

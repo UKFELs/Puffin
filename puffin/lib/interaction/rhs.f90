@@ -16,7 +16,7 @@ use puffin_kinds, only: WP, IP
 use ArrayFunctions, only: tErrorLog_G, log_error
 use Globals, only: NX_G, NY_G, NZ2_G, ntrndsi_G, nspinDX, nspinDY, sLengthOfElmX_G, &
   sLengthOfElmY_G, sLengthOfElmZ2_G, procelectrons_G, iNumberElectrons_G, qElectronsEvolve_G, &
-  qFieldEvolve_G, qElectronFieldCoupling_G, qRadial_G, ntrnds_G
+  qFieldEvolve_G, qElectronFieldCoupling_G, qRadial_G
 use Equations, only: dgamdz_f, dxdz_f, dydz_f, dz2dz_f, getelecderivs, &
   adjundplace, sInv2rho, sp2, sField4ElecReal, sField4ElecImag, bxu, byu, bzu
 use rhs_vars, only: p_nodes, lis_GR

@@ -25,8 +25,8 @@ module testRadialGrid
   use checks, only: chkRadial
   use Globals, only: qRadial_G, NR_G, iMaxAzimMode_G, iRadialBoundNodes_G, &
                      iRadialDiffMethod_G, iRadialCNSubsteps_G, sRadialStretch_G, &
-                     iRadialCoreNodes_G, qAveraged_G, iAvgHarmonics_G, iFieldSeedType_G, &
-                     iSimpleSeed_G, iReadH5Field_G
+                     iRadialCoreNodes_G, nspinDR, qAveraged_G, iAvgHarmonics_G, &
+                     iFieldSeedType_G, iSimpleSeed_G, iReadH5Field_G
 
   implicit none
 
@@ -460,11 +460,156 @@ contains
     iAvgHarmonics_G(1) = 2_ip
     call chkRadial(.false., .true., .false., qOK)
     @assertFalse(qOK)
+    qAveraged_G = .false.
+    iAvgHarmonics_G = 0_ip
+
+    ! Validates nspinDR: allows < 0 (auto) or [2, NR_G], rejects 0, 1, > NR_G
+    nspinDR = 0_ip
+    call chkRadial(.false., .true., .false., qOK)
+    @assertFalse(qOK)
+
+    nspinDR = 1_ip
+    call chkRadial(.false., .true., .false., qOK)
+    @assertFalse(qOK)
+
+    nspinDR = NR_G + 1_ip
+    call chkRadial(.false., .true., .false., qOK)
+    @assertFalse(qOK)
+
+    nspinDR = 2_ip
+    call chkRadial(.false., .true., .false., qOK)
+    @assertTrue(qOK)
+
+    nspinDR = NR_G
+    call chkRadial(.false., .true., .false., qOK)
+    @assertTrue(qOK)
+
+    nspinDR = -1_ip
+    call chkRadial(.false., .true., .false., qOK)
+    @assertTrue(qOK)
 
     ! Reset global state so other unit tests in the binary see defaults
     qRadial_G = .false.
     qAveraged_G = .false.
     iAvgHarmonics_G = 0_ip
+    nspinDR = -1_ip
   end subroutine testChkRadialValidation
+
+
+  @test
+  subroutine testLocateRadialCellBoundary()
+    ! Regression test: when nCore > nrMax (e.g. uniform grid with nspinDR < NR_G)
+    ! and r sits just below rCenters(nrMax), even with slight FP drift in rCenters,
+    ! locateRadialCell must return j <= nrMax - 1 with rCenters(j) <= r < rCenters(j+1).
+    integer(kind=ip), parameter :: nr = 40_ip, nrMax = 12_ip
+    integer(kind=ip) :: nCore, j
+    real(kind=wp) :: rMax, rQuery
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:), rCDrift(:)
+
+    rMax = 20.0_wp
+    call buildRadialGrid(nr, nr, 1.0_wp, rMax, rF, rC, dr, rA, nCore)
+    @assertEqual(nr, nCore)
+
+    rQuery = nearest(rC(nrMax), -1.0_wp)
+    j = locateRadialCell(rQuery, rC, nCore, dr(1), nrMax)
+    @assertEqual(nrMax - 1_ip, j)
+    @assertTrue(rC(j) <= rQuery .and. rQuery < rC(j + 1_ip))
+
+    ! Simulate positive cumulative FP drift on rC(nrMax) so (r - rC(1))/dr0 > nrMax - 1
+    allocate(rCDrift(nr))
+    rCDrift = rC
+    rCDrift(nrMax) = rC(nrMax) + 10.0_wp * spacing(rC(nrMax))
+    rQuery = nearest(rCDrift(nrMax), -1.0_wp)
+    j = locateRadialCell(rQuery, rCDrift, nCore, dr(1), nrMax)
+    @assertEqual(nrMax - 1_ip, j)
+    @assertTrue(rCDrift(j) <= rQuery .and. rQuery < rCDrift(j + 1_ip))
+
+    ! Simulate negative FP drift on interior rC(7) so floor overshoots by 1
+    rCDrift = rC
+    rCDrift(7) = rC(7) + 10.0_wp * spacing(rC(7))
+    rQuery = rC(7) + 2.0_wp * spacing(rC(7))
+    j = locateRadialCell(rQuery, rCDrift, nCore, dr(1), nrMax)
+    @assertEqual(6_ip, j)
+    @assertTrue(rCDrift(j) <= rQuery .and. rQuery < rCDrift(j + 1_ip))
+  end subroutine testLocateRadialCellBoundary
+
+
+  @test
+  subroutine testSmoothAndUnfilteredRadialAbsorption()
+    ! Verify radial boundary absorption applies uniformly across frequencies,
+    ! including where the smooth-filter diffraction weight su -> 0 (Nyquist and
+    ! low-k) and below cutoff when qFilter = .false.
+    integer(kind=ip), parameter :: nr = 48_ip, mMax = 1_ip
+    integer(kind=ip) :: nCore, m, im
+    real(kind=wp) :: rMax, h, kNyq, cutoff, e0, eNyq, eLow, eHardNoFilt
+    real(kind=wp), allocatable :: rF(:), rC(:), dr(:), rA(:)
+    real(kind=wp) :: subAll(nr, 0:mMax), diagAll(nr, 0:mMax), supAll(nr, 0:mMax)
+    real(kind=wp) :: mask(nr), damp(nr)
+    complex(kind=wp) :: slab(nr, 2*mMax + 1), slabInit(nr, 2*mMax + 1)
+
+    rMax = 20.0_wp
+    h = 0.2_wp
+    kNyq = 200.0_wp
+    cutoff = 30.0_wp
+    call buildRadialGrid(nr, nr, 1.0_wp, rMax, rF, rC, dr, rA, nCore)
+    call radialMask(rC, nr, 16_ip, mask)
+    damp = 5.0_wp * mask
+
+    do m = 0_ip, mMax
+      call buildRadialLaplacian(rF, rC, dr, nr, m, subAll(:, m), diagAll(:, m), supAll(:, m))
+    end do
+
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      slabInit(:, im) = cmplx(exp(-((rC - 17.5_wp) / 1.2_wp)**2), 0.0_wp, kind=wp)
+    end do
+    e0 = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      e0 = e0 + radialEnergy(slabInit(:, im), rA)
+    end do
+
+    ! 1) Smooth filter at kGrid = kNyq (su = 0): radial absorber must still damp
+    slab = slabInit
+    call applyRadialSlice(slab, nr, mMax, subAll, diagAll, supAll, dr(1), &
+                          h, kNyq, kNyq, kNyq, cutoff, .true., .true., 5.0_wp, 0_ip, damp)
+    eNyq = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      eNyq = eNyq + radialEnergy(slab(:, im), rA)
+    end do
+    @assertTrue(eNyq < 0.7_wp * e0)
+
+    ! 2) Smooth filter at kz2p = 0 (DC) and low kz2p = 0.1*cutoff (su << 1, qFilt = .false.):
+    !    radial absorber must damp uniformly in both cases
+    slab = slabInit
+    call applyRadialSlice(slab, nr, mMax, subAll, diagAll, supAll, dr(1), &
+                          h, 0.0_wp, 0.0_wp, kNyq, cutoff, &
+                          .true., .false., 0.0_wp, 0_ip, damp)
+    eLow = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      eLow = eLow + radialEnergy(slab(:, im), rA)
+    end do
+    @assertEqual(eNyq, eLow, 1.0e-12_wp * e0)
+
+    slab = slabInit
+    call applyRadialSlice(slab, nr, mMax, subAll, diagAll, supAll, dr(1), &
+                          h, 0.1_wp * cutoff, 0.1_wp * cutoff, kNyq, cutoff, &
+                          .true., .false., 0.0_wp, 0_ip, damp)
+    eLow = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      eLow = eLow + radialEnergy(slab(:, im), rA)
+    end do
+    @assertTrue(eLow < 0.7_wp * e0)
+    @assertEqual(eNyq, eLow, 1.0e-3_wp * e0)
+
+    ! 3) Hard filter with qFilt = .false. below cutoff: radial absorber still damps
+    slab = slabInit
+    call applyRadialSlice(slab, nr, mMax, subAll, diagAll, supAll, dr(1), &
+                          h, 0.5_wp * cutoff, 0.5_wp * cutoff, kNyq, cutoff, &
+                          .false., .false., 0.0_wp, 0_ip, damp)
+    eHardNoFilt = 0.0_wp
+    do im = 1_ip, 2_ip * mMax + 1_ip
+      eHardNoFilt = eHardNoFilt + radialEnergy(slab(:, im), rA)
+    end do
+    @assertEqual(eNyq, eHardNoFilt, 1.0e-12_wp * e0)
+  end subroutine testSmoothAndUnfilteredRadialAbsorption
 
 end module testRadialGrid

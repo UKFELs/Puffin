@@ -395,8 +395,13 @@ contains
 
     if (numSpatialDims == 3) then
 
-        limdata(1)=-0.5_wp*NX_G*sLengthOfElmX_G
-        limdata(2)=-0.5_wp*NY_G*sLengthOfElmY_G
+        if (qRadial_G) then
+            limdata(1) = -sFModelLengthR_G
+            limdata(2) = -sFModelLengthR_G
+        else
+            limdata(1)=-0.5_wp*NX_G*sLengthOfElmX_G
+            limdata(2)=-0.5_wp*NY_G*sLengthOfElmY_G
+        end if
         limdata(3)=0.0_wp
 
     else
@@ -415,8 +420,13 @@ contains
 !    Print*,'hdf5_puff:outputH5BeamFiles(upper bounds attribute created)'
     if (numSpatialDims == 3) then
 
-        limdata(1)=0.5*NX_G*sLengthOfElmX_G
-        limdata(2)=0.5*NY_G*sLengthOfElmY_G
+        if (qRadial_G) then
+            limdata(1) = sFModelLengthR_G
+            limdata(2) = sFModelLengthR_G
+        else
+            limdata(1)=0.5*NX_G*sLengthOfElmX_G
+            limdata(2)=0.5*NY_G*sLengthOfElmY_G
+        end if
         limdata(3) = real((NZ2_G-1),kind=wp)*sLengthOfElmZ2_G
 
     else

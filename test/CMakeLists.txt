@@ -407,15 +407,19 @@ if (ENABLE_PARALLEL)
   endforeach()
 
   # Cylindrical / radial transverse grid e2e tests (UKFELs/Puffin#202).
-  # radial_m0_local runs after radial_m0_global (via CTest fixture) and checks
-  # that the z2-local cylindrical FFT reproduces the global path to 1e-10.
+  # radial_m0_local and radial_m0_local_blend run after radial_m0_global (via
+  # CTest fixture) and check that z2-local cylindrical FFT (hard cut & blended)
+  # reproduces the global path to 1e-10.
   # radial_m2_avg exercises M = 2 (5 modes), radial stretching, averaged mode,
   # and 3rd/5th harmonic bands.
-  # Entries: case|ref_case|final_idx|final_step|nr|mmax
+  # radial_m0_periodic exercises cylindrical mode on a periodic 3D z2 mesh.
+  # Entries: case|ref_case|ref_tol|final_idx|final_step|nr|mmax
   set(PUFFIN_RADIAL_CASES
-    "radial_m0_global||3|90|36|0"
-    "radial_m0_local|radial_m0_global|3|90|36|0"
-    "radial_m2_avg||1|32|32|2"
+    "radial_m0_global||1.0e-10|3|90|36|0"
+    "radial_m0_local|radial_m0_global|1.0e-10|3|90|36|0"
+    "radial_m0_local_blend|radial_m0_global|2.0e-2|3|90|36|0"
+    "radial_m2_avg||1.0e-10|1|32|32|2"
+    "radial_m0_periodic||1.0e-10|2|60|32|0"
   )
 
   set(RAD_TEST_ATTR "@mpitest(npes=[2])")
@@ -426,10 +430,11 @@ if (ENABLE_PARALLEL)
     string(REPLACE "|" ";" entry "${entry}")
     list(GET entry 0 RAD_CASE)
     list(GET entry 1 RAD_REF_CASE)
-    list(GET entry 2 RAD_FINAL_IDX)
-    list(GET entry 3 RAD_FINAL_STEP)
-    list(GET entry 4 RAD_EXP_NR)
-    list(GET entry 5 RAD_EXP_MMAX)
+    list(GET entry 2 RAD_REF_TOL)
+    list(GET entry 3 RAD_FINAL_IDX)
+    list(GET entry 4 RAD_FINAL_STEP)
+    list(GET entry 5 RAD_EXP_NR)
+    list(GET entry 6 RAD_EXP_MMAX)
     set(RAD_MODULE "testRadial_${RAD_CASE}")
 
     configure_file("${CMAKE_CURRENT_SOURCE_DIR}/inputs/3D/${RAD_CASE}.in"
@@ -447,6 +452,8 @@ if (ENABLE_PARALLEL)
   set_tests_properties(puffin_e2e_tests_radial_m0_global
     PROPERTIES FIXTURES_SETUP radial_m0_global_out)
   set_tests_properties(puffin_e2e_tests_radial_m0_local
+    PROPERTIES FIXTURES_REQUIRED radial_m0_global_out)
+  set_tests_properties(puffin_e2e_tests_radial_m0_local_blend
     PROPERTIES FIXTURES_REQUIRED radial_m0_global_out)
 
 else()
@@ -503,6 +510,7 @@ else()
 
   set(RAD_CASE "radial_m0_global")
   set(RAD_REF_CASE "")
+  set(RAD_REF_TOL "1.0e-10")
   set(RAD_FINAL_IDX "3")
   set(RAD_FINAL_STEP "90")
   set(RAD_EXP_NR "36")

@@ -39,7 +39,7 @@ use, intrinsic :: iso_c_binding, only: C_DOUBLE_COMPLEX, C_PTR, C_SIZE_T, c_f_po
 implicit none (type, external)
 private
 
-public :: diffractim, IP, tProcInfo_G, WP
+public :: diffractim, clearRadialLaplacian, IP, tProcInfo_G, WP
 
 ! Second FFTW-layout array for the fused absorber (qAbsorbFused): holds the
 ! boundary-layer part of the field, mask * A, while Afftw holds A. Allocated
@@ -1004,6 +1004,12 @@ subroutine RadialDiffractionGlobal(h, kz2Carrier, kRef, rate, qAbsRS)
   real(kind=wp) :: dampRate(NR_G)
   real(kind=wp), allocatable :: mask_z2(:)
 
+  if (qRadialLapInit) then
+    if (size(rSubG, 1) /= NR_G .or. ubound(rSubG, 2) /= iMaxAzimMode_G) then
+      call clearRadialLaplacian()
+    end if
+  end if
+
   if (.not. qRadialLapInit) then
     allocate(rSubG(NR_G, 0:iMaxAzimMode_G), rDiagG(NR_G, 0:iMaxAzimMode_G), &
              rSupG(NR_G, 0:iMaxAzimMode_G))
@@ -1056,6 +1062,19 @@ subroutine RadialDiffractionGlobal(h, kz2Carrier, kRef, rate, qAbsRS)
   end if
 
 end subroutine RadialDiffractionGlobal
+
+
+!> Free cached global radial Laplacian tridiagonals on cleanup so subsequent
+!> in-process runs rebuild them for any new (NR_G, iMaxAzimMode_G).
+
+subroutine clearRadialLaplacian()
+
+  if (allocated(rSubG)) deallocate(rSubG)
+  if (allocated(rDiagG)) deallocate(rDiagG)
+  if (allocated(rSupG)) deallocate(rSupG)
+  qRadialLapInit = .false.
+
+end subroutine clearRadialLaplacian
 
 
 !> Real-space boundary absorber for the cylindrical / radial grid, matching

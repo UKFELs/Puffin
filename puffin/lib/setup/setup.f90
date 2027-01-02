@@ -31,6 +31,7 @@ module Setup
      sFModelLengthR_G, sRadialStretch_G, sRadialDr0_G, r_f_G, r_c_G, r_dr_G, r_area_G, r_mask_G, &
      iRedNodesX_G
    use RadialGrid, only: buildRadialGrid, radialMask
+   use PDiff, only: clearRadialLaplacian
    use averaging, only: getAvgBands
    use Read_data, only: read_in, filenamenoextension, initializeprocessors, &
      readh5fieldfilesingledump
@@ -310,6 +311,12 @@ contains
 
             if (qSimple .and. qFMesh_G) then
                dr0Core = max(sLengthOfElmX_G, sLengthOfElmY_G)
+               if ((tProcInfo_G%qRoot) .and. (ioutInfo_G > 0) .and. &
+                   (sFModelLengthR_G > 0.0_wp)) then
+                  print "(a,es11.4,a)", &
+                        " Note: qFMesh_G = .true. fixes core dr0 = ", dr0Core, &
+                        " and overrides sFModelLengthR (set qFMesh_G = .false. to fix R_max)."
+               end if
                call buildRadialGrid(NR_G, nCoreIn, sRadialStretch_G, sFModelLengthR_G, &
                                     r_f_G, r_c_G, r_dr_G, r_area_G, iRadialCoreNodes_G, &
                                     dr0In=dr0Core)
@@ -326,6 +333,8 @@ contains
             sFieldModelLength(iY_CG) = 2.0_wp * sFModelLengthR_G
             sLengthOfElm(iX_CG) = sRadialDr0_G
             sLengthOfElm(iY_CG) = sRadialDr0_G
+            sLengthOfElmX_G = sRadialDr0_G
+            sLengthOfElmY_G = sRadialDr0_G
 
             if ((tProcInfo_G%qRoot) .and. (ioutInfo_G > 0)) then
                print "(a,i0,a,i0,a,i0,a,es11.4,a,es11.4)", &
@@ -634,6 +643,7 @@ contains
       if (allocated(r_dr_G)) deallocate(r_dr_G)
       if (allocated(r_area_G)) deallocate(r_area_G)
       if (allocated(r_mask_G)) deallocate(r_mask_G)
+      call clearRadialLaplacian()
 
 !    Clear FFTW plans
 

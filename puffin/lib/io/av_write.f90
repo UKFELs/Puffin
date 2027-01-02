@@ -204,10 +204,10 @@ contains
 
       power = 0.0_wp     ! init
 
-      if ((NX_G == 1_IP) .and. (NY_G == 1_IP)) then
-         call fPower_1D(rfield, ifield, power)
-      else if (qRadial_G) then
+      if (qRadial_G) then
          call fPower_Radial(rfield, ifield, r_area_G, NR_G, nModes_G, power)
+      else if ((NX_G == 1_IP) .and. (NY_G == 1_IP)) then
+         call fPower_1D(rfield, ifield, power)
       else
          call fPower_3D(rfield,ifield,x_ax_G,y_ax_G,power)
       end if

@@ -128,7 +128,10 @@ def extract_end_metrics(run_dir):
         with h5py.File(aperps[-1], "r") as h:
             out["aperp_shape"] = list(h["aperp"].shape)
             a = h["runInfo"].attrs
-            out["is_radial"] = bool(int(a["qRadial"])) if "qRadial" in a else False
+            geom = a.get("meshGeometry", b"")
+            if isinstance(geom, bytes):
+                geom = geom.decode("utf-8", errors="ignore")
+            out["is_radial"] = (str(geom).strip() == "cylindrical") or ("m_modes" in h)
             if out["is_radial"] and "m_modes" in h:
                 out["m_modes"] = [int(x) for x in h["m_modes"][()]]
                 out["dr0"] = float(h["r_faces"][1] - h["r_faces"][0])

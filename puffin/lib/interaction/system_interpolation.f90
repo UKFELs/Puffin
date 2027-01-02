@@ -653,7 +653,7 @@ logical :: qAtomic, qNearAxis
       cycle
     end if
 
-    iz0 = int(sz2(i) / dz2, kind=ip) - (fz2 - 1_ip)
+    iz0 = z2node - fz2
 
     if (r < rCenters(1)) then
       qNearAxis = .true.

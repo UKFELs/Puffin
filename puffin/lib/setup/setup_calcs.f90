@@ -122,13 +122,13 @@ SUBROUTINE passToGlobals(rho, aw, gamr, lam_w, iNN, &
 
     ata_G = 2.0_wp * pi * sFSigX * sFSigY
 
-    IF (NX_G == 1 .AND. NY_G == 1) THEN
-
-       iNodesPerElement_G = 2_IP
-
-    ELSE IF (qRadial_G) THEN
+    IF (qRadial_G) THEN
 
        iNodesPerElement_G = 4_IP
+
+    ELSE IF (NX_G == 1 .AND. NY_G == 1) THEN
+
+       iNodesPerElement_G = 2_IP
 
     ELSE
 
