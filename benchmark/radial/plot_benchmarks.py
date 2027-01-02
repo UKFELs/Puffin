@@ -251,21 +251,22 @@ def make_fig1_helical(runs_dir, res, out_png):
 
     entries = [
         ("cart_61_global", f"Cart 61×61 global ({fmt_time(s['cart_61_global']['und_s'])})", C_BLUE, "-"),
-        ("rad_nr30_m0_global", f"Radial NR=30 M=0 global ({fmt_time(s['rad_nr30_m0_global']['und_s'])})", C_ORANGE, "--"),
-        ("rad_nr30_m0_local_blend", f"Radial NR=30 M=0 blend ({fmt_time(s['rad_nr30_m0_local_blend']['und_s'])})", C_GREEN, ":"),
+        ("rad_nr30_m2_global", f"Radial NR=30 M=2 global ({fmt_time(s['rad_nr30_m2_global']['und_s'])})", C_ORANGE, "--"),
+        ("rad_nr30_m2_local_blend", f"Radial NR=30 M=2 blend ({fmt_time(s['rad_nr30_m2_local_blend']['und_s'])})", C_GREEN, ":"),
+        ("rad_nr30_m0_global", f"Radial NR=30 M=0 global ({fmt_time(s['rad_nr30_m0_global']['und_s'])})", C_GRAY, "-."),
         ("rad_nr24_m0_stretch", f"Radial NR=24 M=0 stretch ({fmt_time(s['rad_nr24_m0_stretch']['und_s'])})", C_PURPLE, "-."),
     ]
 
     scenario = (
         "3D unaveraged helical temporal FEL (deck3d.in, rho = 0.005, aw = 1.012, gamma_r = 456.4, matched circular beam, "
         "Ipk = 4 kA, nseqparts = 1000, iMPsZ2PerWave = 8, 120 periods, 30 steps/period, nodesPerLambdar = 12, qSmoothFilter = .true., "
-        "sBeta = 0, qFMesh_G = .false.). Cartesian 61×61 (3,721 transverse nodes, dx = 0.133) compared against Radial CN M = 0 "
-        "at matched core spacing (NR = 30, dr = 0.133), z2-local blended diffraction (qDiffLocal + qDiffBlend), and stretched NR = 24."
+        "sBeta = 0, qFMesh_G = .false.). Cartesian 61×61 (3,721 transverse nodes, dx = 0.133) compared against Radial CN M = 2 "
+        "(global & qDiffLocal + qDiffBlend), M = 0, and stretched NR = 24. Row 3 isolates the off-axis 2nd harmonic (ω = 2ωr, m = +1 OAM ring)."
     )
-    nlines = 3
-    fig = plt.figure(figsize=(18, 11.2 + 0.18 * nlines))
+    nlines = 4
+    fig = plt.figure(figsize=(18.5, 16.4 + 0.18 * nlines))
     top_in = 0.72 + 0.18 * nlines + 0.42
-    gs = fig.add_gridspec(2, 4, hspace=0.40, wspace=0.32, top=1.0 - top_in / fig.get_figheight())
+    gs = fig.add_gridspec(3, 4, hspace=0.42, wspace=0.34, top=1.0 - top_in / fig.get_figheight())
     ax = {
         "P": fig.add_subplot(gs[0, 0]),
         "E": fig.add_subplot(gs[0, 1]),
@@ -280,11 +281,11 @@ def make_fig1_helical(runs_dir, res, out_png):
     for key, lab, c, ls in entries:
         d = os.path.join(base, key)
         a, (z, ppk, en, g, sg, b) = H[key] = history(d)
-        lw = 1.9 if key == "rad_nr30_m0_local_blend" else 1.6
+        lw = 1.9 if key == "rad_nr30_m2_local_blend" else 1.55
         ax["P"].semilogy(z, ppk, ls, color=c, lw=lw, label=lab)
         ax["E"].semilogy(z, en, ls, color=c, lw=lw, label=lab)
         ax["g"].plot(z, g, ls, color=c, lw=lw, label=lab)
-        if key in ("cart_61_global", "rad_nr30_m0_global"):
+        if key in ("cart_61_global", "rad_nr30_m2_global"):
             ax["g"].fill_between(z, g - sg, g + sg, color=c, alpha=0.08, lw=0)
         ax["b"].plot(z, b, ls, color=c, lw=lw, label=lab)
         x, p = profile(d)
@@ -292,35 +293,153 @@ def make_fig1_helical(runs_dir, res, out_png):
         om, sp, _ = spectrum_fundamental(d)
         ax["spec"].semilogy(om, sp, ls, color=c, lw=1.3, label=lab)
 
-    # Phase space: Cartesian vs Radial global overlaid
+    # Phase space: Cartesian vs Radial M=2 global overlaid
     for key, lab, c in [
-        ("rad_nr30_m0_global", "Radial CN NR=30, M=0", C_ORANGE),
+        ("rad_nr30_m2_global", "Radial CN NR=30, M=2", C_ORANGE),
         ("cart_61_global", "Cartesian 61×61", C_BLUE),
     ]:
         th, gm = phase_space(os.path.join(base, key))
         ax["ps"].scatter(th, gm, s=0.45, color=c, alpha=0.28, lw=0, rasterized=True, label=lab)
 
-    # Summary box
-    r_p = H["rad_nr30_m0_global"][1][1][-1] / H["cart_61_global"][1][1][-1]
-    r_e = H["rad_nr30_m0_global"][1][2][-1] / H["cart_61_global"][1][2][-1]
-    r_b = H["rad_nr30_m0_global"][1][5][-1] / H["cart_61_global"][1][5][-1]
-    sp_glob = s["cart_61_global"]["und_s"] / s["rad_nr30_m0_global"]["und_s"]
-    sp_loc = s["cart_61_local_blend"]["und_s"] / s["rad_nr30_m0_local_blend"]["und_s"]
-    rss_r = s["cart_61_global"]["rss_total_mb"] / s["rad_nr30_m0_global"]["rss_total_mb"]
-    dmp_r = s["cart_61_global"]["aperp_bytes"] / s["rad_nr30_m0_global"]["aperp_bytes"]
+    # Summary box (both M=0 and M=2 speedups)
+    r_p = H["rad_nr30_m2_global"][1][1][-1] / H["cart_61_global"][1][1][-1]
+    r_e = H["rad_nr30_m2_global"][1][2][-1] / H["cart_61_global"][1][2][-1]
+    r_b = H["rad_nr30_m2_global"][1][5][-1] / H["cart_61_global"][1][5][-1]
+    sp_m0 = s["cart_61_global"]["und_s"] / s["rad_nr30_m0_global"]["und_s"]
+    sp_m2 = s["cart_61_global"]["und_s"] / s["rad_nr30_m2_global"]["und_s"]
+    rss_m2 = s["cart_61_global"]["rss_total_mb"] / s["rad_nr30_m2_global"]["rss_total_mb"]
+    dmp_m2 = s["cart_61_global"]["aperp_bytes"] / s["rad_nr30_m2_global"]["aperp_bytes"]
     box = (
-        f"at end, Radial M=0 / Cart 61×61\n"
+        f"at end, Radial M=2 / Cart 61×61\n"
         f" peak power   {r_p:.3f}\n"
         f" pulse energy {r_e:.3f}\n"
         f" bunching     {r_b:.3f}\n\n"
-        f"solver speedup\n"
-        f" vs Cart global      {sp_glob:4.1f}×\n"
-        f" vs Cart local blend {sp_loc:4.1f}×\n"
-        f"peak RSS reduction   {rss_r:4.1f}×\n"
-        f"aperp dump smaller   {dmp_r:4.0f}×"
+        f"solver speedup vs Cart global\n"
+        f" M=0: {sp_m0:4.1f}×   M=2: {sp_m2:4.1f}×\n"
+        f"RSS / dump (M=2): {rss_m2:.1f}× / {dmp_m2:.0f}×"
     )
     ax["P"].text(0.98, 0.03, box, transform=ax["P"].transAxes, ha="right", va="bottom",
-                 fontsize=7.6, family="monospace", bbox=dict(fc="white", ec="#ced4da", alpha=0.92))
+                 fontsize=7.4, family="monospace", bbox=dict(fc="white", ec="#ced4da", alpha=0.92))
+
+    # Row 3: Off-axis 2nd harmonic (h=2, omega = -2*omega_r in co-rotating A_perp = Ax - i Ay)
+    with h5py.File(files(os.path.join(base, "cart_61_global"), "integrated")[-1], "r") as h:
+        p_int = h["powerSI"][()]
+        above = np.where(p_int > 0.2 * p_int.max())[0]
+        frac_lo = max(0.0, (above[0] / len(p_int)) - 0.01)
+        frac_hi = min(1.0, (above[-1] / len(p_int)) + 0.01)
+
+    def extract_h2_local(run_key):
+        ap = files(os.path.join(base, run_key), "aperp")[-1]
+        with h5py.File(ap, "r") as h:
+            f = h["aperp"][()]
+            a_loc = dict(h["runInfo"].attrs)
+            is_rad = "r_area" in h
+            r_grid = h["r_grid"][()] if is_rad else None
+            r_area = h["r_area"][()] if is_rad else None
+            m_modes = h["m_modes"][()] if is_rad else None
+        rho, dz2 = float(a_loc["rho"]), float(a_loc["sLengthOfElmZ2"])
+        dx, dy = float(a_loc["sLengthOfElmX"]), float(a_loc["sLengthOfElmY"])
+        n = f.shape[1]
+        lo, hi = int(frac_lo * n), int(frac_hi * n)
+        w = np.hanning(hi - lo).reshape((-1,) + (1,) * (f.ndim - 2))
+        A = f[0, lo:hi] + 1j * f[1, lo:hi]
+        Ft_n = np.fft.fft(A * w, axis=0) / np.sum(np.hanning(hi - lo))
+        om_a = 4.0 * np.pi * rho * np.fft.fftfreq(hi - lo, d=dz2)
+        sel2 = np.abs(om_a + 2.0) < 0.25
+        idxs = np.where(sel2)[0]
+        lim = 1.0
+        if is_rad:
+            bin_e = (np.abs(Ft_n[sel2]) ** 2 * r_area[None, None, :]).sum(axis=(1, 2))
+            e_m2 = (np.abs(Ft_n[sel2]) ** 2 * r_area[None, None, :]).sum(axis=(0, 2))
+            band_e2 = float(e_m2.sum())
+            ipk = idxs[int(np.argmax(bin_e))]
+            sl_rad = Ft_n[ipk]
+            xs = np.linspace(-lim, lim, 121)
+            xy = rrf.reconstruct_xy_slice(sl_rad, r_grid, m_modes, xs, xs).T
+            r_p_r = r_grid
+            r_p_a = np.sqrt(np.sum(np.abs(sl_rad) ** 2, axis=0))
+            m_info = dict(zip(m_modes.tolist(), (e_m2 / max(band_e2, 1e-30)).tolist()))
+        else:
+            bin_e = (np.abs(Ft_n[sel2]) ** 2).sum(axis=(1, 2)) * dx * dy
+            band_e2 = float(bin_e.sum())
+            ipk = idxs[int(np.argmax(bin_e))]
+            sl = Ft_n[ipk]
+            ny, nx = sl.shape
+            half_x = 0.5 * (nx - 1) * dx
+            xc = np.linspace(-half_x, half_x, nx)
+            keep_x = (xc >= -lim) & (xc <= lim)
+            xs = xc[keep_x]
+            xy = sl[np.ix_(keep_x, keep_x)]
+            X, Y = np.meshgrid(xc, xc)
+            R = np.sqrt(X ** 2 + Y ** 2)
+            r_edges = np.linspace(0.0, 4.0, 31)
+            r_p_r = 0.5 * (r_edges[:-1] + r_edges[1:])
+            r_p_a = np.array([
+                float(np.sqrt(np.mean(np.abs(sl[(R >= r0) & (R < r1)]) ** 2)))
+                if np.any((R >= r0) & (R < r1)) else 0.0
+                for r0, r1 in zip(r_edges[:-1], r_edges[1:])
+            ])
+            m_info = {}
+        return {"xy": xy, "xs": xs, "r": r_p_r, "prof": r_p_a, "band_e2": band_e2, "m_info": m_info}
+
+    D2 = {k: extract_h2_local(k) for k in ("cart_61_global", "rad_nr30_m0_global", "rad_nr30_m2_global", "rad_nr30_m2_local_blend")}
+    vmax2 = max(
+        float(np.abs(D2["cart_61_global"]["xy"]).max()),
+        float(np.abs(D2["rad_nr30_m2_local_blend"]["xy"]).max()),
+    )
+    r3_imgs = []
+    im2_ref = None
+    for j, (key, ttl) in enumerate([
+        ("cart_61_global", "h = 2 |A⊥(2ωr)|, Cart 61×61"),
+        ("rad_nr30_m0_global", "h = 2 |A⊥(2ωr)|, Radial M=0"),
+        ("rad_nr30_m2_local_blend", "h = 2 |A⊥(2ωr)|, Radial M=2 blend"),
+    ]):
+        ax_im = fig.add_subplot(gs[2, j])
+        r3_imgs.append(ax_im)
+        xs = D2[key]["xs"]
+        im2_ref = ax_im.imshow(
+            np.abs(D2[key]["xy"]), extent=[xs[0], xs[-1], xs[0], xs[-1]],
+            origin="lower", cmap="inferno", vmin=0.0, vmax=vmax2, aspect="equal",
+        )
+        ax_im.set_title(ttl, loc="left", fontsize=10)
+        ax_im.set_xlabel("x̄ (scaled)")
+        ax_im.set_ylabel("ȳ (scaled)")
+        ax_im.tick_params(labelsize=8)
+    cb_h2 = fig.colorbar(
+        im2_ref, ax=r3_imgs, orientation="horizontal",
+        fraction=0.045, pad=0.18, aspect=45,
+    )
+    cb_h2.ax.tick_params(labelsize=8)
+    cb_h2.set_label("|A⊥(ω = 2ωr)|", fontsize=8)
+
+    ax_r2 = fig.add_subplot(gs[2, 3])
+    for key, lab, col, ls, lw in [
+        ("cart_61_global", "Cart 61×61 (RMS ring)", C_BLUE, "-", 1.8),
+        ("rad_nr30_m2_global", "Radial NR=30 M=2 global", C_ORANGE, "--", 1.7),
+        ("rad_nr30_m2_local_blend", "Radial NR=30 M=2 blend", C_GREEN, ":", 2.0),
+        ("rad_nr30_m0_global", "Radial NR=30 M=0", C_GRAY, "-.", 1.5),
+    ]:
+        ax_r2.plot(D2[key]["r"], D2[key]["prof"], ls, color=col, lw=lw, label=lab)
+    ax_r2.set_xlim(0.0, 1.2)
+    ax_r2.set_xlabel("Radius r̄ (scaled)")
+    ax_r2.set_ylabel("RMS |A⊥(r̄; 2ωr)|")
+    ax_r2.set_title("Off-axis radial profile at h = 2", loc="left", fontsize=10)
+    ax_r2.grid(alpha=0.25)
+    ax_r2.tick_params(labelsize=8)
+    ax_r2.legend(fontsize=7.2, loc="upper right")
+    e_c2 = D2["cart_61_global"]["band_e2"]
+    e_m0_2 = D2["rad_nr30_m0_global"]["band_e2"]
+    e_m2_2 = D2["rad_nr30_m2_local_blend"]["band_e2"]
+    p_m1_2 = D2["rad_nr30_m2_local_blend"]["m_info"].get(1, 0.0) * 100.0
+    ax_r2.text(
+        0.97, 0.42,
+        f"h=2 energy / Cart\n"
+        f" M=0: {e_m0_2 / e_c2:.3f}\n"
+        f" M=2: {e_m2_2 / e_c2:.3f}\n"
+        f" (m=+1: {p_m1_2:.1f}%)",
+        transform=ax_r2.transAxes, ha="right", va="center",
+        fontsize=7.4, family="monospace", bbox=dict(fc="white", ec="#ced4da", alpha=0.92),
+    )
 
     for k in ("P", "E", "g", "b"):
         ax[k].set_xlabel("z (m)")
@@ -345,14 +464,14 @@ def make_fig1_helical(runs_dir, res, out_png):
     lg = ax["ps"].legend(fontsize=8, loc="upper right", markerscale=12)
     for hnd in lg.legend_handles:
         hnd.set_alpha(1.0)
-    ax["E"].legend(fontsize=7.0, loc="upper left")
+    ax["E"].legend(fontsize=6.8, loc="upper left")
     for k in ax:
         ax[k].grid(alpha=0.25)
         ax[k].tick_params(labelsize=8)
 
     decorate_header(
         fig,
-        "3D helical unaveraged temporal FEL: Cartesian 61×61 vs Radial CN (M = 0, global / local blend / stretched)",
+        "3D helical unaveraged temporal FEL: Cartesian 61×61 vs Radial CN (M = 2 & M = 0, plus off-axis h = 2 OAM mode)",
         scenario,
         "Runs: OMP_NUM_THREADS=1 mpirun -np 6 puffin run.in (benchmark/radial/run_benchmarks.py --suites helical)",
     )
@@ -768,7 +887,7 @@ def make_fig4_perf_scaling(runs_dir, res, out_png):
     g_labels.append("Helical 3D unavg\n(deck3d, 61×61)")
     g_rows.append([
         he["cart_61_global"], he["cart_61_local_blend"],
-        he["rad_nr30_m0_global"], he["rad_nr24_m0_stretch"], he["rad_nr30_m0_local_blend"],
+        he["rad_nr30_m0_global"], he["rad_nr30_m2_global"], he["rad_nr30_m2_local_blend"],
     ])
     g_labels.append("Planar 3D h=1,3,5\n(deck3d, 81×81)")
     g_rows.append([

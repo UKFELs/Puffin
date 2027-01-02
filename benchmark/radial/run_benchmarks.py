@@ -224,6 +224,12 @@ def suite_helical(puffin, base_out, nprocs, reuse):
         ("rad_nr24_m0_stretch",
          common_rep,
          hdr + "\n qRadial = .true.\n iNumNodesR = 24\n iMaxAzimMode = 0\n sFModelLengthR = 4.0\n sRadialStretch = 1.06\n iRadialCoreNodes = 14\n iRadialBoundNodes = 6"),
+        ("rad_nr30_m2_global",
+         common_rep,
+         hdr + "\n qRadial = .true.\n iNumNodesR = 30\n iMaxAzimMode = 2\n sFModelLengthR = 4.0\n iRadialBoundNodes = 8"),
+        ("rad_nr30_m2_local_blend",
+         common_rep,
+         hdr + "\n qRadial = .true.\n iNumNodesR = 30\n iMaxAzimMode = 2\n sFModelLengthR = 4.0\n iRadialBoundNodes = 8\n qDiffLocal = .true.\n qDiffBlend = .true."),
     ]
     out = {}
     for name, reps, extra in cases:
