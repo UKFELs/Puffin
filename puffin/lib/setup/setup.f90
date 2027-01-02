@@ -36,7 +36,7 @@ module Setup
    use Read_data, only: read_in, filenamenoextension, initializeprocessors, &
      readh5fieldfilesingledump
    use checks, only: checkparameters, chkAvgLattice, chkAvgMesh, chkSmoothFilter, &
-     chkDiffHalo
+     chkDiffHalo, chkAbsorbKz2
    use ParaField, only: getlocalfieldindices, pupd8
    use write_adapter, only: writeim
    use avwrite, only: initPowerCalc
@@ -248,6 +248,9 @@ contains
       if (.not. qOKL) goto 1000
 
       call chkDiffHalo(qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
+      if (.not. qOKL) goto 1000
+
+      call chkAbsorbKz2(qSwitches(iOneD_CG), qSwitches(iDiffraction_CG), qOKL)
       if (.not. qOKL) goto 1000
 
 !  end if

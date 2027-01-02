@@ -39,17 +39,24 @@
 !>
 !> diffTransfer is shared with the global path, so the global and local runs
 !> can be compared like for like.
+!>
+!> With qAbsorbKz2 the boundary absorber is applied here too, to each kz2 plane
+!> of the block between the transverse and the z2 inverse transforms (see
+!> absorb_kz2.f90). It sits between the blending weights like the diffraction
+!> factor, and cannot increase the field energy either.
 
 module LocalDiff
 
 use puffin_kinds, only: WP, IP
 use puffin_mpiInfo, only: tProcInfo_G
 use transforms, only: Afftw, tTransInfo_G, pi
+use AbsorbKz2, only: initAbsorbKz2, absorbPlane, absorbKEff, smoothStep
 use puffin_fftw3, only: fftw_alloc_complex, fftw_plan_dft_3d, fftw_plan_many_dft, &
   fftw_execute_dft, FFTW_FORWARD, FFTW_BACKWARD, FFTW_MEASURE, FFTW_ESTIMATE
 use Globals, only: NX_G, NY_G, NZ2_G, sLengthOfElmZ2_G, kx_G, ky_G, fieldMesh, iPeriodic, &
   sfilt, sperwaves_G, iDiffHalo, qDiffBlend, qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, &
-  r_f_G, r_c_G, r_dr_G, sRadialDr0_G, iRadialCNSubsteps_G, iRadialDiffMethod_G
+  r_f_G, r_c_G, r_dr_G, sRadialDr0_G, iRadialCNSubsteps_G, iRadialDiffMethod_G, &
+  qAbsorbKz2, sLengthOfElmX_G, sLengthOfElmY_G, NBX_G, NBY_G, sBeta_G
 use RadialGrid, only: buildRadialLaplacian, applyRadialSliceMethod
 use mpi, only: MPI_ALLGATHER, MPI_INTEGER, MPI_ISSEND, MPI_RECV, MPI_WAITALL, &
   MPI_DOUBLE_PRECISION, MPI_STATUS_SIZE
@@ -169,22 +176,6 @@ real(kind=wp) function filterCutoff()
 end function filterCutoff
 
 
-!> C-infinity 0 -> 1 blend of t over [0, 1].
-
-elemental real(kind=wp) function blend(t)
-
-  real(kind=wp), intent(in) :: t
-  real(kind=wp) :: u, a, b
-
-  u = min(max(t, 0.0_wp), 1.0_wp)
-  a = 0.0_wp; b = 0.0_wp
-  if (u > 0.0_wp) a = exp(-1.0_wp / u)
-  if (u < 1.0_wp) b = exp(-1.0_wp / (1.0_wp - u))
-  blend = a / (a + b)
-
-end function blend
-
-
 !> Diffraction window in |kz2|: an erf step centred on the cutoff, width
 !> cutoff/3. Its z2 kernel decays like a Gaussian, so a short halo holds it.
 !> (A compact-support C-infinity step was tried first; its kernel decays only
@@ -240,7 +231,7 @@ elemental complex(kind=wp) function diffTransfer(h, kp2, kz2p, kGrid, kNyq, cuto
     end if
   else
     S = smoothWindow(abs(kz2p), cutoff)
-    U = 1.0_wp - blend((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq))
+    U = 1.0_wp - smoothStep((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq))
     T = (1.0_wp, 0.0_wp)
     if (kz2p /= 0.0_wp) T = T + (exp(cmplx(0.0_wp, h * kp2 / (2.0_wp * kz2p), kind=wp)) &
                                  - 1.0_wp) * S * U
@@ -266,7 +257,7 @@ subroutine applySmoothSlice(slab, h, kz2p, kGrid, kNyq, cutoff, qFilt, rate)
   integer(kind=ip) :: ia, ib, ix, iy
 
   SU = smoothWindow(abs(kz2p), cutoff) * &
-       (1.0_wp - blend((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq)))
+       (1.0_wp - smoothStep((abs(kGrid) - 0.8_wp * kNyq) / (0.2_wp * kNyq)))
   D = 1.0_wp
   if (qFilt .and. cutoff > 0.0_wp) then
     D = exp(-h * rate * exp(-0.5_wp * (kz2p / (0.35_wp * cutoff))**2))
@@ -765,8 +756,20 @@ subroutine initLocal(qMeasure)
     else
       fplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
                                 Aext, Aext, FFTW_FORWARD, flag)
-      bplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
-                                Aext, Aext, FFTW_BACKWARD, flag)
+      if (qAbsorbKz2) then
+!       absorbPlane inverts x and y, so only z2 is left to do
+        call initAbsorbKz2(NX_G, NY_G, sLengthOfElmX_G, sLengthOfElmY_G, NBX_G, NBY_G, &
+                           sBeta_G, kx_G, ky_G, qMeasure)
+        nArr(1) = int(nExt, C_INT)
+        howmanyC = int(NX_G * NY_G, C_INT)
+        bplanL = fftw_plan_many_dft(1_C_INT, nArr, howmanyC, &
+                                    Aext, nArr, howmanyC, 1_C_INT, &
+                                    Aext, nArr, howmanyC, 1_C_INT, &
+                                    FFTW_BACKWARD, flag)
+      else
+        bplanL = fftw_plan_dft_3d(int(nExt, C_INT), int(NY_G, C_INT), int(NX_G, C_INT), &
+                                  Aext, Aext, FFTW_BACKWARD, flag)
+      end if
       allocate(kperp2(NX_G, NY_G))
       do i = 1, NY_G
         kperp2(:, i) = kx_G**2 + ky_G(i-1)**2   ! kx_G, ky_G are 0-based
@@ -796,7 +799,8 @@ subroutine initLocal(qMeasure)
 end subroutine initLocal
 
 
-!> Diffract the FFTW-layout slab Afftw in place over a step h. setupLocalDiff
+!> Diffract the FFTW-layout slab Afftw in place over a step h, and with
+!> qAbsorbKz2 absorb it at the transverse boundaries. setupLocalDiff
 !> must have chosen local diffraction first.
 
 subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
@@ -866,6 +870,10 @@ subroutine LocalDiffraction(h, kz2Carrier, rate, qSmooth, qFilt, qMeasure)
         Aext(:, :, iz+1) = Aext(:, :, iz+1) * &
           diffTransfer(h, kperp2, kz2Ext(iz) + kz2Carrier, kz2Ext(iz), pi / sLengthOfElmZ2_G, &
                        cutoff, qSmooth, qFilt, rate)
+      end if
+      if (qAbsorbKz2) then
+        call absorbPlane(Aext(:, :, iz+1), h, absorbKEff(kz2Ext(iz) + kz2Carrier, kz2Ext(iz), &
+                                                         pi / sLengthOfElmZ2_G, cutoff))
       end if
     end do
   end if

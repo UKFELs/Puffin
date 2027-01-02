@@ -23,8 +23,10 @@ use Globals, only: NX_G, NBX_G, NY_G, NBY_G, NZ2_G, NBZ2_G, sLengthOfElmX_G, sLe
   sLengthOfElmZ2_G, kx_G, ky_G, kz2_loc_G, sBeta_G, sfilt, fieldMesh, iPeriodic, &
   sperwaves_G, ffact, sStep, ioutInfo_G, qFilter, qAbsorbRealSpace, qAbsorbFused, &
   qSmoothFilter, qDiffLocal, qDiffBlend, sFiltDamp, qRadial_G, NR_G, nModes_G, iMaxAzimMode_G, &
-  r_f_G, r_c_G, r_dr_G, r_mask_G, sRadialDr0_G, iRadialCNSubsteps_G, iRadialDiffMethod_G
+  r_f_G, r_c_G, r_dr_G, r_mask_G, sRadialDr0_G, iRadialCNSubsteps_G, iRadialDiffMethod_G, &
+  qAbsorbKz2
 use LocalDiff, only: applySmoothSlice, LocalDiffraction, setupLocalDiff, filterCutoff
+use AbsorbKz2, only: initAbsorbKz2, absorbPlane, toKPlane, absorbKEff
 use RadialGrid, only: buildRadialLaplacian, applyRadialSliceMethod
 use puffin_fftwInfo, only: fftw_alloc_complex, fftw_free
 use IO, only: tErrorLog_G, log_error
@@ -318,7 +320,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
   logical, intent(out)  ::  qOK
 
   integer(kind=ip) :: ntrh, ix, iy, iz, n1, n2
-  real(kind=wp) :: kz2Carrier, kRef, rate
+  real(kind=wp) :: kz2Carrier, kRef, rate, cutoff
   real(kind=wp), allocatable :: carriers(:)
   logical :: qOKL, qAbsRS
   logical, save :: qFirst = .true., qLocal = .false.
@@ -385,15 +387,16 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
   rate = sFiltDamp / (4.0_wp * pi * ctx%frame%rho)
 
 !     PROTOTYPE: z2-local diffraction. No global transforms; the boundary
-!     absorber has to be the local real-space one.
+!     absorber is the local real-space one, or with qAbsorbKz2 the spectral one
+!     applied inside the local transform.
 !
 !     On a single rank (the serial build, or mpirun -n 1) the split has no
 !     transpose to remove, and its halo only adds work and cuts the kernel's
 !     tail, so fall back to the global transform. qDiffLocal still selects
-!     the real-space absorber, so the physics matches the split's. The same
+!     the absorber, so the physics matches the split's. The same
 !     goes for an automatic halo that does not fit the mesh (setupLocalDiff).
 
-  qAbsRS = qAbsorbRealSpace .or. qDiffLocal
+  qAbsRS = (qAbsorbRealSpace .or. qDiffLocal) .and. (.not. qAbsorbKz2)
 
 !     At the first step, settle whether to split, for every band at once, and
 !     say which of the prototype options are not doing what the deck asked, or
@@ -426,7 +429,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
     if (kRef == 0.0_wp) kRef = 1.0_wp / (2.0_wp * ctx%frame%rho)
     if (qRadial_G) then
       call AbsorbRadialRealSpace(Afftw, h, kRef)
-    else
+    else if (qAbsRS) then
       call AbsorbRealSpace(Afftw, h, kRef)
     end if
 
@@ -460,7 +463,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
 !     Fused spectral absorber: absorption and diffraction in one trip to
 !     k-space, 3 global FFTs instead of 4.
 
-  if (qAbsorbFused .and. (.not. qAbsRS)) then
+  if (qAbsorbFused .and. (.not. qAbsRS) .and. (.not. qAbsorbKz2)) then
 
     call FusedDiffractAbsorb(h, kz2Carrier, rate, qOKL)
 
@@ -495,6 +498,20 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
     print*," multiply exp took... ", tr_time_e-tr_time_s
   end if
 
+!     Boundary absorber plane by plane in kz2, before the inverse transform.
+!     That transform is 3D here, so each plane goes back to kx, ky first.
+
+  if (qAbsorbKz2) then
+    call initAbsorbKz2(NX_G, NY_G, sLengthOfElmX_G, sLengthOfElmY_G, NBX_G, NBY_G, &
+                       sBeta_G, kx_G, ky_G, tTransInfo_G%qMeasure)
+    cutoff = filterCutoff()
+    do iz = 1, tTransInfo_G%loc_nz2
+      call absorbPlane(Afftw(:, :, iz), h, absorbKEff(kz2_loc_G(iz-1) + kz2Carrier, &
+                       kz2_loc_G(iz-1), pi / sLengthOfElmZ2_G, cutoff))
+      call toKPlane(Afftw(:, :, iz))
+    end do
+  end if
+
 
 !   Perform the backward Fourier transform to obtain A(x,y,z2,zbar+h)
 
@@ -520,7 +537,7 @@ SUBROUTINE DiffractionStep(h, sAr, sAi, bandFreq, ctx, qOK)
     kRef = abs(kz2Carrier)
     if (kRef == 0.0_wp) kRef = 1.0_wp / (2.0_wp * ctx%frame%rho)
     call AbsorbRealSpace(Afftw, h, kRef)
-  else
+  else if (.not. qAbsorbKz2) then
     call AbsorptionStep(Afftw, sAr, sAi, h, kz2Carrier, ffact)
   end if
 
@@ -576,7 +593,8 @@ subroutine reportDiffFlags(qLocal, qAbsRS)
   logical, intent(in) :: qLocal, qAbsRS
 
   if (qDiffLocal .and. (tProcInfo_G%size == 1)) print "(a)", &
-    " qDiffLocal: one rank, so using global diffraction with the real-space absorber"
+    " qDiffLocal: one rank, so using global diffraction with the " // &
+    trim(merge("real-space", "kz2-plane ", qAbsRS)) // " absorber"
 
   if (qLocal .and. (.not. qSmoothFilter)) then
     print "(a)", " WARNING: qDiffLocal with the hard high-pass cut (qSmoothFilter = .false.)."
@@ -589,6 +607,12 @@ subroutine reportDiffFlags(qLocal, qAbsRS)
 
   if (qAbsorbFused .and. qAbsRS) print "(a)", &
     " qAbsorbFused: ignored, as qAbsorbRealSpace or qDiffLocal selects the real-space absorber"
+
+  if (qAbsorbFused .and. qAbsorbKz2) print "(a)", &
+    " qAbsorbFused: ignored, as qAbsorbKz2 selects its own absorber"
+
+  if (qAbsorbRealSpace .and. qAbsorbKz2) print "(a)", &
+    " qAbsorbRealSpace: ignored, as qAbsorbKz2 selects its own absorber"
 
   if (qDiffBlend .and. (.not. qLocal)) print "(a)", &
     " qDiffBlend: ignored, as this run does not use z2-local diffraction"

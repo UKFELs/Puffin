@@ -19,6 +19,11 @@
 !!                     diff_smooth_rs with the z2 buffer clamped at the end of
 !!                     the mesh, which used to crash (UKFELs/Puffin#196)
 !!
+!!   diff_kz2          qSmoothFilter + qAbsorbKz2 (global transform), on a
+!!                     periodic mesh, which qAbsorbKz2 needs
+!!   diff_kz2_local    diff_kz2 with qDiffLocal, 54-node halo, hard cut: as for
+!!                     diff_local_cut, it must reproduce the global run
+!!
 !! What is compared, at the final dump: every macroparticle (to 1e-10, as the
 !! other e2e tests) and the integrated power profile 'power' (to 1e-10 of its
 !! peak). The 3D field itself is not stored: a 41x41x216 golden is ~6 MB, and
@@ -36,7 +41,8 @@
 !! changes the parallel layout.
 !!
 !! The goldens were generated at 2 ranks on macOS/arm64 with Homebrew
-!! gfortran. To regenerate one, from build/test/:
+!! gfortran, except diff_kz2's, made on Linux/x86_64 with conda gfortran. To
+!! regenerate one, from build/test/:
 !!
 !!   mpiexec -n 2 <build>/puffin/puffin inputs/3D/<case>.in
 !!   cp inputs/3D/<case>_electrons_3.h5  ../../test/expected/3D/<case>_expected_electrons.h5

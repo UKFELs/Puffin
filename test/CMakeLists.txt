@@ -168,7 +168,7 @@ endif()
 add_pfunit_ctest (puffin_basic_tests
   TEST_SOURCES testTests.pf testFFunctions.pf testLatticeElements.pf testAveraging.pf
                testPower.pf testLocalDiff.pf testTransBoundary.pf testHandedness.pf
-               testPeriodicBuffer.pf testRadialGrid.pf
+               testPeriodicBuffer.pf testRadialGrid.pf testAbsorbKz2.pf
   LINK_LIBRARIES puffin_mpi
 )
 
@@ -295,6 +295,7 @@ if (ENABLE_PARALLEL)
   # diff_smooth_rs_long_redist (UKFELs/Puffin#196) are checked against the
   # global diff_smooth_rs golden, which they must reproduce to
   # round-off (see testMPIIntegration3DDiff.pf.in), so they have none of their own.
+  # So is diff_kz2_local (UKFELs/Puffin#201), against the global diff_kz2.
   set(PUFFIN_DIFF_CASES
     "diff_fused|diff_fused"
     "diff_smooth_rs|diff_smooth_rs"
@@ -302,6 +303,8 @@ if (ENABLE_PARALLEL)
     "diff_local_blend|diff_local_blend"
     "diff_local_cut|diff_smooth_rs"
     "diff_local_auto|diff_smooth_rs"
+    "diff_kz2|diff_kz2"
+    "diff_kz2_local|diff_kz2"
   )
 
   foreach(f diff_cse_beam.in diff_cse_seed.in)
